@@ -2489,9 +2489,7 @@ def own_pr(number: int, draft: bool, ci: str, repo: str = "acme/widgets") -> dic
         "reviewDecision": None,
         "repository": {"nameWithOwner": repo},
         "author": {"__typename": "User", "login": "tester"},
-        "commits": {
-            "nodes": [{"commit": {"committedDate": "2026-10-01T10:00:00Z", "statusCheckRollup": {"state": ci}}}]
-        },
+        "commits": {"nodes": [{"commit": {"statusCheckRollup": {"state": ci}}}]},
         "reviewRequests": {"nodes": []},
         "reviews": {"nodes": []},
         "comments": {"nodes": []},

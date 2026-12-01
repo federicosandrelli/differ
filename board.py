@@ -169,39 +169,57 @@ def reviews(pr: dict) -> list[dict]:
     return [r for r in nodes(pr, "reviews") if r.get("state") != "PENDING" and r.get("submittedAt")]
 
 
-def thread_comments(pr: dict, resolved: bool) -> list[dict]:
-    """The comments of the review threads, those of resolved threads too when `resolved` is set."""
-    return [c for t in nodes(pr, "reviewThreads") if resolved or not t.get("isResolved") for c in nodes(t, "comments")]
+class Said(NamedTuple):
+    """A comment, a reply in a review thread or the text of a review: when, as GitHub's ISO time, who said it, by
+    login, and whether a bot did."""
+
+    at: str
+    login: str
+    bot: bool
 
 
-def last_activity(pr: dict, viewer: str) -> str:
-    """When the viewer last reviewed, commented, replied in a thread or made the head commit, as GitHub's ISO time;
-    empty when never. GitHub gives no push time, so the head commit counts from when it was made."""
-    times = [c["createdAt"] for c in nodes(pr, "comments") + thread_comments(pr, True) if login(c) == viewer]
-    times += [r["submittedAt"] for r in reviews(pr) if login(r) == viewer]
-    commits = nodes(pr, "commits")
-    head = (commits[-1].get("commit") or {}) if commits else {}
-    if ((head.get("author") or {}).get("user") or {}).get("login") == viewer:
-        times.append(head.get("committedDate") or "")
-    return max(times, default="")
+def submitted(thread: dict) -> list[dict]:
+    """The comments of a review thread that people other than their author can see: the comments of a pending
+    review are left out."""
+    return [c for c in nodes(thread, "comments") if c.get("state") != "PENDING"]
 
 
-def says_something(review: dict) -> bool:
-    """Whether a review asks the author to answer by itself: a change request, or a comment review with a text of its
-    own. A review that only holds thread replies counts through its replies, and an approval through the review
-    decision."""
-    return review["state"] == "CHANGES_REQUESTED" or (review["state"] == "COMMENTED" and bool(review.get("body")))
+def thread_comments(pr: dict) -> list[dict]:
+    """The submitted comments of the review threads, resolved or open."""
+    return [c for t in nodes(pr, "reviewThreads") for c in submitted(t)]
+
+
+def has_text(review: dict) -> bool:
+    """Whether a review is a comment or a change request with a text of its own."""
+    return review["state"] in ("COMMENTED", "CHANGES_REQUESTED") and bool(review.get("body"))
+
+
+def conversations(pr: dict) -> list[list[Said]]:
+    """The pull request's conversations: the top-level one, with the comments and the reviews with a text of their
+    own (`has_text`), then each open review thread."""
+
+    def said(node: dict, at: str) -> Said:
+        return Said(at, login(node), is_bot(node))
+
+    top = [said(c, c["createdAt"]) for c in nodes(pr, "comments")]
+    top += [said(r, r["submittedAt"]) for r in reviews(pr) if has_text(r)]
+    threads = [
+        [said(c, c["createdAt"]) for c in submitted(t)] for t in nodes(pr, "reviewThreads") if not t.get("isResolved")
+    ]
+    return [top, *threads]
+
+
+def unanswered(conversation: list[Said], viewer: str) -> list[Said]:
+    """What people other than the viewer said in a conversation after the viewer's last word in it, all of it when
+    the viewer said nothing there. Bots are left out."""
+    last = max((s.at for s in conversation if s.login == viewer), default="")
+    return [s for s in conversation if s.at > last and s.login != viewer and not s.bot]
 
 
 def new_comments(pr: dict, viewer: str) -> list[str]:
-    """The authors of what people other than the viewer said after the viewer's last activity, one per comment,
-    oldest first: comments, replies in open threads, and the reviews that say something. Bots are left out."""
-    since = last_activity(pr, viewer)
-    said = [(c["createdAt"], c) for c in nodes(pr, "comments") + thread_comments(pr, False)]
-    said += [(r["submittedAt"], r) for r in reviews(pr) if says_something(r)]
-    return [
-        login(n) for at, n in sorted(said, key=lambda s: s[0]) if at > since and login(n) != viewer and not is_bot(n)
-    ]
+    """The authors of what is unanswered in the pull request's conversations (`unanswered`), one per comment, oldest
+    first."""
+    return [s.login for s in sorted(s for c in conversations(pr) for s in unanswered(c, viewer))]
 
 
 def requested(pr: dict) -> list[str]:
@@ -221,13 +239,13 @@ def own(pr: dict, viewer: str) -> tuple[str, list[Reason]]:
     conflicts = pr.get("mergeable") == "CONFLICTING"
     said = new_comments(pr, viewer)
     reasons = []
+    if said:
+        text = f"{len(said)} comment{'' if len(said) == 1 else 's'} from {names(said)}"
+        reasons.append(reason(text, "comment", "warn"))
     if ci in FAILED:
         reasons.append(reason("CI failed", "x-circle", "bad"))
     if conflicts:
         reasons.append(reason("Conflicts", "warning", "warn"))
-    if said:
-        text = f"{len(said)} comment{'' if len(said) == 1 else 's'} from {names(said)}"
-        reasons.append(reason(text, "comment", "warn"))
     if pr.get("reviewDecision") == "APPROVED" and ci in ("SUCCESS", "") and not conflicts and not said:
         reasons.append(reason("Approved and green", "check-circle", "ok"))
     if pr.get("isDraft"):
@@ -256,7 +274,7 @@ def other(
     if verdicts:
         approved = verdicts[-1] == "APPROVED"
         return "reviewed", [reason("You approved", "check") if approved else reason("You requested changes", "pencil")]
-    if mine or any(login(c) == viewer for c in nodes(pr, "comments") + thread_comments(pr, True)):
+    if mine or any(login(c) == viewer for c in nodes(pr, "comments") + thread_comments(pr)):
         return "reviewed", [reason("You commented", "comment")]
     if reviewed_by_viewer:
         return "reviewed", [reason("You reviewed", "comment")]

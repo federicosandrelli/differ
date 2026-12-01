@@ -37,8 +37,6 @@ def pr(
     draft: bool = False,
     state: str = "OPEN",
     ci: str | None = "SUCCESS",
-    pushed: str = "2026-10-20T10:00:00Z",
-    committer: str | None = None,
     mergeable: str = "MERGEABLE",
     decision: str | None = None,
     requested: tuple[str, ...] = (),
@@ -64,8 +62,6 @@ def pr(
             "nodes": [
                 {
                     "commit": {
-                        "committedDate": pushed,
-                        "author": {"user": {"login": committer or author}},
                         "statusCheckRollup": ci and {"state": ci},
                     }
                 }
@@ -129,21 +125,21 @@ def test_own_lists_every_reason_in_order_with_the_number_of_comments() -> None:
     assert flat(board.own(late, ME)) == (
         "action",
         [
+            ("1 comment from ann", "warn", "comment"),
             ("CI failed", "bad", "x-circle"),
             ("Conflicts", "warn", "warning"),
-            ("1 comment from ann", "warn", "comment"),
         ],
     )
 
 
-def test_own_counts_what_people_said_after_the_last_push_or_reply() -> None:
+def test_own_counts_what_people_said_in_comments_reviews_with_text_and_open_threads() -> None:
     said = pr(
-        pushed="2026-10-20T10:00:00Z",
         decision="CHANGES_REQUESTED",
         comments=(by("ann", "2026-10-20T09:00:00Z"), by("ann", "2026-10-20T11:00:00Z")),
         reviews=(
-            by("bob", "2026-10-20T12:00:00Z", state="CHANGES_REQUESTED"),
-            by("cid", "2026-10-20T12:30:00Z", state="PENDING"),
+            by("bob", "2026-10-20T12:00:00Z", state="CHANGES_REQUESTED", body="Please fix."),
+            by("cid", "2026-10-20T12:30:00Z", state="PENDING", body="Draft."),
+            by("dan", "2026-10-20T12:45:00Z", state="APPROVED", body="Looks good."),
         ),
         threads=(
             thread(by("ann", "2026-10-20T13:00:00Z")),
@@ -151,13 +147,44 @@ def test_own_counts_what_people_said_after_the_last_push_or_reply() -> None:
             thread(by("ci-bot[bot]", "2026-10-20T15:00:00Z")),
         ),
     )
-    assert flat(board.own(said, ME)) == ("action", [("3 comments from ann, bob", "warn", "comment")])
-    # A reply of the viewer's after them answers them all, in a resolved thread too.
-    answered = dict(said)
-    answered["reviewThreads"] = {
-        "nodes": said["reviewThreads"]["nodes"] + [thread(by(ME, "2026-10-20T16:00:00Z"), resolved=True)]
-    }
-    assert flat(board.own(answered, ME)) == ("review", [("Changes requested", "", "pencil")])
+    assert flat(board.own(said, ME)) == ("action", [("4 comments from ann, bob", "warn", "comment")])
+
+
+def test_own_takes_only_the_viewers_word_in_the_same_conversation_as_an_answer() -> None:
+    # The viewer's replies in other threads and the thread it started answer nothing else.
+    replied = pr(
+        comments=(by("ann", "2026-10-20T10:00:00Z"), by(ME, "2026-10-20T11:00:00Z"), by("bob", "2026-10-20T12:00:00Z")),
+        threads=(
+            thread(by("ann", "2026-10-20T09:00:00Z"), by(ME, "2026-10-21T14:00:00Z")),
+            thread(
+                by("ann", "2026-10-20T10:00:00Z"), by(ME, "2026-10-20T11:00:00Z"), by("bob", "2026-10-20T12:00:00Z")
+            ),
+            thread(by(ME, "2026-10-20T09:00:00Z")),
+        ),
+    )
+    assert flat(board.own(replied, ME)) == ("action", [("2 comments from bob", "warn", "comment")])
+
+
+@pytest.mark.parametrize(
+    ("body", "placed"),
+    [
+        ("Done.", ("action", [("No reviewer yet", "", "person-plus")])),
+        ("", ("action", [("1 comment from ann", "warn", "comment")])),
+    ],
+)
+def test_own_takes_a_review_of_the_viewers_as_an_answer_only_with_a_text_of_its_own(body: str, placed: tuple) -> None:
+    answered = pr(
+        comments=(by("ann", "2026-10-20T10:00:00Z"),),
+        reviews=(by(ME, "2026-10-20T11:00:00Z", state="COMMENTED", body=body),),
+    )
+    assert flat(board.own(answered, ME)) == placed
+
+
+def test_own_leaves_out_a_pending_reply_of_the_viewers_since_only_the_viewer_sees_it() -> None:
+    drafted = pr(
+        threads=(thread(by("ann", "2026-10-20T10:00:00Z"), by(ME, "2026-10-20T11:00:00Z") | {"state": "PENDING"}),)
+    )
+    assert flat(board.own(drafted, ME)) == ("action", [("1 comment from ann", "warn", "comment")])
 
 
 def test_own_counts_a_thread_reply_once_and_a_review_with_text_of_its_own() -> None:
@@ -171,14 +198,18 @@ def test_own_counts_a_thread_reply_once_and_a_review_with_text_of_its_own() -> N
     assert flat(board.own(replied, ME)) == ("action", [("2 comments from ann, bob", "warn", "comment")])
 
 
+def test_own_shows_changes_requested_once_the_viewer_answered_every_thread_of_the_review() -> None:
+    answered = pr(
+        decision="CHANGES_REQUESTED",
+        reviews=(by("bob", "2026-10-20T10:00:00Z", state="CHANGES_REQUESTED", body=""),),
+        threads=(thread(by("bob", "2026-10-20T10:00:00Z"), by(ME, "2026-10-20T11:00:00Z")),),
+    )
+    assert flat(board.own(answered, ME)) == ("review", [("Changes requested", "", "pencil")])
+
+
 def test_own_shows_approved_and_green_after_an_approval_since_the_last_push() -> None:
     approved = pr(decision="APPROVED", reviews=(by("bob", "2026-10-20T11:00:00Z", state="APPROVED", body=""),))
     assert flat(board.own(approved, ME)) == ("action", [("Approved and green", "ok", "check-circle")])
-
-
-def test_own_counts_a_head_commit_as_the_viewers_reply_only_when_the_viewer_made_it() -> None:
-    teammate = pr(pushed="2026-10-20T12:00:00Z", committer="ann", comments=(by("bob", "2026-10-20T11:00:00Z"),))
-    assert flat(board.own(teammate, ME)) == ("action", [("1 comment from bob", "warn", "comment")])
 
 
 def test_own_names_a_deleted_account_ghost() -> None:

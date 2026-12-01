@@ -241,11 +241,11 @@ PR_FIELDS = """
 number title url isDraft state updatedAt mergedAt mergeable reviewDecision additions deletions
 repository { nameWithOwner }
 author { __typename login }
-commits(last: 1) { nodes { commit { committedDate author { user { login } } statusCheckRollup { state } } } }
+commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
 reviewRequests(first: 20) { nodes { requestedReviewer { ... on User { login } ... on Team { slug } } } }
 reviews(last: 30) { nodes { author { __typename login } state submittedAt body } }
 comments(last: 30) { nodes { author { __typename login } createdAt } }
-reviewThreads(last: 20) { nodes { isResolved comments(last: 5) { nodes { author { __typename login } createdAt } } } }
+reviewThreads(last: 100) { nodes { isResolved comments(last: 5) { nodes { author { __typename login } createdAt state } } } }
 linear: comments(first: 5) { nodes { body } }
 """
 # How many pull requests search_prs reads from each search.
