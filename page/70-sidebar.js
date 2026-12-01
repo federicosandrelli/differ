@@ -177,10 +177,10 @@ function fitMeta() {
   const hide = (...classes) => { meta.classList.remove('no-copy', 'no-counts'); meta.classList.add(...classes); };
   [[], ['no-copy'], ['no-counts'], ['no-copy', 'no-counts']].some((classes) => { hide(...classes); return !wraps(); });
 }
-// Copy the pull request's link, and show a tick on the button for a moment.
-function copyUrl() {
-  navigator.clipboard.writeText(PR.url).then(() => {
-    const button = document.querySelector('#side .copy'); if (!button) return;
+// Copy the text, and show a tick for a moment on the button the selector finds once the text is copied.
+function copyText(text, selector) {
+  navigator.clipboard.writeText(text).then(() => {
+    const button = document.querySelector(selector); if (!button) return;
     button.innerHTML = TICK; button.classList.add('copied');
     setTimeout(() => { button.innerHTML = COPY; button.classList.remove('copied'); }, 1500);
   });

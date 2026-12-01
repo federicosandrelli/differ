@@ -62,7 +62,7 @@ document.addEventListener('click', (e) => {
   const cell = API && e.target.closest('table.diff td.n.key');
   const at = cell && rowAt(cell.parentElement.id);
   if (at) { e.preventDefault(); openCompose(at.file.path, at.side, at.line, e.shiftKey); return; }
-  const t = e.target.closest('[data-go],[data-path],[data-toggle],[data-filter],[data-noiseonly],[data-generated],[data-folder],[data-review],[data-fold],[data-open-editor],[data-editor-menu],[data-editor],[data-editor-dismiss],[data-copy-url],' + COMMENT_ATTRS);
+  const t = e.target.closest('[data-go],[data-path],[data-toggle],[data-filter],[data-noiseonly],[data-generated],[data-folder],[data-review],[data-fold],[data-open-editor],[data-editor-menu],[data-editor],[data-editor-dismiss],[data-copy-url],[data-copy-path],' + COMMENT_ATTRS);
   if (!t) return;
   if (t.matches(COMMENT_ATTRS)) { e.stopPropagation(); commentClick(t, e); return; }
   const d = t.dataset;
@@ -73,7 +73,8 @@ document.addEventListener('click', (e) => {
   // Choosing an editor in a file's menu keeps it as the choice for every file, and opens this file in it.
   if (d.editor !== undefined) { const f = BY_PATH[EDITOR.menu]; lsSet('dr:editor', d.editor); EDITOR.menu = null; render(); openInEditor(f); return; }
   if (d.editorDismiss !== undefined) { e.preventDefault(); EDITOR.error = ''; render(); return; }
-  if (d.copyUrl !== undefined) { copyUrl(); return; }
+  if (d.copyUrl !== undefined) { copyText(PR.url, '#side .copy'); return; }
+  if (d.copyPath !== undefined) { copyText(d.copyPath, `[data-copy-path="${CSS.escape(d.copyPath)}"]`); return; }
   if (d.go) { scrollToFile('overview'); return; }
   if (d.path) {
     e.preventDefault();

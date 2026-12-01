@@ -98,8 +98,7 @@ button.primary .count { background: var(--text-on-fill); color: var(--accent); }
 .status.st-merged { background: var(--ren-fg); } .status.st-closed { background: var(--del-fg); }
 .status .pr-icon { color: inherit; }
 
-/* A pill names a file or a folder in the colour of its change (added, modified, deleted, renamed or moved);
-   a badge is the letter of that change. */
+/* A pill names a file or a folder in the colour of its change (added, modified, deleted, renamed or moved). */
 .pill { display: inline-flex; font-family: var(--mono); font-size: 12px; padding: 1px 7px; border-radius: var(--radius-sm); background: var(--bg-inset); color: var(--text); }
 .pill .nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .pill s { opacity: .6; margin-right: 6px; flex: 0 1 auto; min-width: 2ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -107,9 +106,6 @@ button.primary .count { background: var(--text-on-fill); color: var(--accent); }
 .pill.st-D { background: var(--del-num); color: var(--del-fg); text-decoration: line-through; }
 .pill.st-R, .pill.st-V { background: var(--ren-bg); color: var(--ren-fg); }
 .pill.test { font-style: italic; }
-.badge { font: 10px/16px var(--mono); padding: 0 5px; border-radius: var(--radius-sm); background: var(--bg-inset); color: var(--text-secondary); flex: none; min-width: 16px; text-align: center; }
-.badge.A { background: var(--add-num); color: var(--add-fg); } .badge.D { background: var(--del-num); color: var(--del-fg); }
-.badge.M { background: var(--mod-bg); color: var(--mod-fg); } .badge.R, .badge.V { background: var(--ren-bg); color: var(--ren-fg); }
 
 /* A chip is a small bordered note inside content, such as a fold or a rename marker; .action makes it a control,
    lit when open. A tag is a word in capitals in an outline, such as a pending comment's. A key cap. Inline code. */
