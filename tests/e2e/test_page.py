@@ -75,6 +75,15 @@ def test_the_copy_button_beside_github_copies_the_pull_request_link(page: Page, 
     assert page.evaluate("navigator.clipboard.readText()") == "https://github.com/acme/widgets/pull/1"
 
 
+def test_the_copy_button_beside_a_file_name_copies_the_file_path(page: Page, server_url: str) -> None:
+    page.context.grant_permissions(["clipboard-read", "clipboard-write"])
+    open_pr(page, server_url)
+    page.locator(f"{APP} .fhead .path b").hover()
+    page.locator(APP).get_by_role("button", name="Copy the file's path").click()
+    expect(page.locator(f"{APP} .fhead .copy.copied")).to_be_visible()
+    assert page.evaluate("navigator.clipboard.readText()") == "src/app.py"
+
+
 def test_the_page_highlights_code_without_the_network(page: Page, server_url: str) -> None:
     requests: list[str] = []
     page.on("request", lambda request: requests.append(request.url))
@@ -2397,15 +2406,15 @@ def test_a_tooltip_inside_a_titled_element_hides_the_outer_title_too(page: Page,
 
 def test_moving_to_another_titled_element_waits_for_its_own_tooltip(page: Page, server_url: str) -> None:
     open_pr(page, server_url)
-    badge = page.locator(f"{APP} .fhead .badge")
-    badge.scroll_into_view_if_needed()
+    chevron = page.locator(f"{APP} .fhead .chev")
+    chevron.scroll_into_view_if_needed()
     tip = page.locator(".tooltip")
     page.locator("#side input.search").hover()
     expect(tip).to_have_class(re.compile(r"\bon\b"), timeout=1000)
-    badge.hover()
+    chevron.hover()
     assert "on" not in (tip.get_attribute("class") or "").split()
     expect(tip).to_have_class(re.compile(r"\bon\b"), timeout=1000)
-    expect(tip).to_have_text("modified")
+    expect(tip).to_have_text("Close or open the file")
 
 
 def test_a_tree_row_shows_a_tooltip_only_while_its_name_is_cut_off(page: Page, server_url: str) -> None:
@@ -2448,7 +2457,7 @@ def test_a_tooltip_in_the_settings_shows_above_the_dialog(page: Page, server_url
 
 def test_a_tooltip_shows_on_an_element_reached_by_scrolling(page: Page, server_url: str) -> None:
     open_pr(page, server_url)
-    page.locator(f"{APP} .fhead .badge").hover()
+    page.locator(f"{APP} .fhead .chev").hover()
     expect(page.locator(".tooltip")).to_have_class(re.compile(r"\bon\b"), timeout=1000)
 
 

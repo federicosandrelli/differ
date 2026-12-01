@@ -173,6 +173,10 @@ table.plain th { font-weight: 500; }
 .fhead .path { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
 .fhead .path .dir { font: 11.5px var(--mono); color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .fhead .path b { font: 400 14.5px var(--mono); color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* The copy button sits after the file's name, and shows while the pointer is on the name, the folder or the button. */
+.fhead .path .name { display: flex; align-items: center; gap: 4px; min-width: 0; }
+.fhead .path .copy { flex: none; margin-block: -4px; padding: 1px 4px; opacity: 0; }
+.fhead .path:has(b:hover, .dir:hover, .copy:hover) .copy, .fhead .path .copy:focus-visible, .fhead .path .copy.copied { opacity: 1; }
 /* The description Claude gave a file: a strip on the panel surface under the header, below a dashed line, inside
    the side borders of the header and the code. Its chevron folds it to its title. */
 .filesec > .fdesc { padding: 8px 20px 10px 16px; background: var(--bg-panel); border: 1px solid var(--border); border-top: 1px dashed var(--border); }
