@@ -11,6 +11,9 @@ from typing import Any, get_args
 
 # The media type of an image, such as image/png or image/svg+xml.
 IMAGE_TYPE = re.compile(r"image/[\w.+-]+")
+# A GitHub login, with an underscore for an Enterprise Managed User, and a team as org/slug.
+LOGIN = re.compile(r"[A-Za-z0-9][\w-]*")
+TEAM = re.compile(rf"{LOGIN.pattern}/[\w.-]+")
 
 
 class Invalid(ValueError):
@@ -92,6 +95,20 @@ def image_type(value: object) -> str:
     """The media type of an image a field names; else Invalid."""
     if not isinstance(value, str) or not IMAGE_TYPE.fullmatch(value):
         raise Invalid(f"{value!r} is not the media type of an image")
+    return value
+
+
+def login_of(value: object) -> str:
+    """The GitHub login a field names; else Invalid."""
+    if not isinstance(value, str) or not LOGIN.fullmatch(value):
+        raise Invalid(f"{value!r} is not a GitHub login")
+    return value
+
+
+def team_of(value: object) -> str:
+    """The GitHub team a field names as org/slug; else Invalid."""
+    if not isinstance(value, str) or not TEAM.fullmatch(value):
+        raise Invalid(f"{value!r} is not a GitHub team")
     return value
 
 

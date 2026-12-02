@@ -44,6 +44,12 @@ REF = PullRef("o", "r", 1)
         ("attach", {"name": "a.png", "type": "image/png", "data": "not base64!"}, "the field holds no bytes"),
         ("attach", {"name": "a.png", "type": "image/png", "data": ""}, "the field holds no bytes"),
         ("attach", {"name": "a.png", "type": "image/png", "data": "é"}, "the field holds no bytes"),
+        ("request_review", {}, "'login'"),
+        ("request_review", {"login": "ann lee"}, "'ann lee' is not a GitHub login"),
+        ("request_review", {"login": "_ann"}, "'_ann' is not a GitHub login"),
+        ("remove_review_request", {"name": "-ann", "team": False}, "'-ann' is not a GitHub login"),
+        ("remove_review_request", {"name": "backend", "team": True}, "'backend' is not a GitHub team"),
+        ("remove_review_request", {"name": "ann"}, "'team'"),
     ],
 )
 def test_a_field_outside_its_type_answers_400_and_runs_nothing(
@@ -56,6 +62,8 @@ def test_a_field_outside_its_type_answers_400_and_runs_nothing(
     monkeypatch.setattr(actions.merge, "graphql", ran)
     monkeypatch.setattr(actions.merge.github, "gh", ran)
     monkeypatch.setattr(actions.github, "attach", ran)
+    monkeypatch.setattr(actions.reviewers, "graphql", ran)
+    monkeypatch.setattr(actions.reviewers.github, "gh", ran)
     for name in ("start", "paste"):
         monkeypatch.setattr(actions.session, name, ran)
     for name in ("add", "reply"):

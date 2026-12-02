@@ -21,7 +21,10 @@ sees what it sent, and the answer holds the new comment's id. The `viewed` list 
 viewer marked viewed. Marking a file viewed or not viewed leaves that list as it is, so no test leaves files viewed
 for the next. A merge, a reopen or a mark ready moves the status in pr<n>.json; turning auto-merge on or off, and a
 rebase of the branch, which leaves it up to date, change merge<n>.json. The `requested` list of comments.json holds
-the logins GitHub asks for a review, and a review request adds the viewer to it.
+the users GitHub asks for a review, by login, and the teams, as org/slug. A query for the people to ask answers the
+ones of PEOPLE whose login or name holds its text, with bob suggested.
+`gh api -X POST|DELETE repos/o/r/pulls/<n>/requested_reviewers -f reviewers[]=<login>...` adds the logins to the
+`requested` list of comments.json, or drops them; `-f team_reviewers[]=<slug>` drops the team.
 `gh api -X POST <endpoint>` does nothing, except an upload to GitHub's attachments, which waits while hold.txt exists
 and answers with a link to the file.
 `gh api repos/o/r --jq .id` prints 42.
@@ -37,6 +40,9 @@ import urllib.parse
 import uuid
 from datetime import UTC, datetime
 from pathlib import Path
+
+# The repository's assignable users, as logins and names. ann is the author of the pull requests.
+PEOPLE = [("tester", "Tess Ter"), ("ann", "Ann Lee"), ("bob", "Bob Roe"), ("cat", "")]
 
 
 def state_dir() -> Path:
@@ -252,9 +258,6 @@ def mutate(args: list[str], request: dict) -> None:
             comments_file.write_text(json.dumps(state))
             review = {"id": "R_new", "comments": {"nodes": [{"id": t["comments"]["nodes"][0]["id"]} for t in added]}}
             data = {"addPullRequestReview": {"pullRequestReview": review}}
-        if "requestReviews(" in query:
-            state["requested"] = [*state.get("requested", []), "tester"]
-            comments_file.write_text(json.dumps(state))
         if "addPullRequestReviewThreadReply(" in query:
             thread = next(t for t in state["threads"] if t["id"] == variables["thread"])
             node = comment_node(f"{thread['id']}-c{len(thread['comments']['nodes']) + 1}", variables["body"])
@@ -278,6 +281,9 @@ def graphql(args: list[str]) -> None:
         mutate(args, request)
         return
     number = variables.get("number", 1)
+    if "assignableUsers" in query:
+        print(json.dumps({"data": people(variables["text"].lower())}))
+        return
     if "mergeStateStatus" in query:
         print(json.dumps({"data": {"repository": merge_state(number)}}))
         return
@@ -300,9 +306,34 @@ def graphql(args: list[str]) -> None:
             "pageInfo": {"hasNextPage": False, "endCursor": None},
             "nodes": [{"path": p, "viewerViewedState": "VIEWED"} for p in state.get("viewed", [])],
         },
-        "reviewRequests": {"nodes": [{"requestedReviewer": {"login": u}} for u in state.get("requested", [])]},
+        "reviewRequests": {
+            "nodes": [
+                {"requestedReviewer": {"combinedSlug": u} if "/" in u else {"login": u}}
+                for u in state.get("requested", [])
+            ]
+        },
     }
     print(json.dumps({"data": {"viewer": {"login": "tester", "id": "U_tester"}, "repository": {"pullRequest": pr}}}))
+
+
+def people(text: str) -> dict:
+    nodes = [{"login": login, "name": name} for login, name in PEOPLE if text in login.lower() or text in name.lower()]
+    pr = {"author": {"login": "ann"}, "suggestedReviewers": [{"reviewer": {"login": "bob"}}]}
+    return {"viewer": {"login": "tester"}, "repository": {"pullRequest": pr, "assignableUsers": {"nodes": nodes}}}
+
+
+def review_request(method: str, fields: list[str]) -> None:
+    named = [f.split("[]=", 1) for f in fields if "[]=" in f]
+    users = [name for kind, name in named if kind == "reviewers"]
+    teams = ["/" + name for kind, name in named if kind == "team_reviewers"]
+    comments_file = state_dir() / "comments.json"
+    state = json.loads(comments_file.read_text())
+    requested = state.get("requested", [])
+    if method == "POST":
+        requested = [*requested, *users]
+    else:
+        requested = [u for u in requested if u not in users and not u.endswith(tuple(teams))]
+    comments_file.write_text(json.dumps(state | {"requested": requested}))
 
 
 def log_and_fail(args: list[str]) -> None:
@@ -336,6 +367,8 @@ def main() -> None:
         pass
     elif args[:3] == ["api", "-X", "POST"] and args[-1].startswith("https://uploads.github.com/user-attachments/"):
         attach()
+    elif args[:2] == ["api", "-X"] and args[3].endswith("/requested_reviewers"):
+        review_request(args[2], args[5::2])
     elif args[:3] == ["api", "-X", "POST"]:
         pass
     elif args[:1] == ["api"] and args[2:] == ["--jq", ".id"]:
