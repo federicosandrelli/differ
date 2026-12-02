@@ -271,7 +271,6 @@ tr.notes > td > div.notes > :last-child { margin-bottom: 9px; }
 .form .actions { display: flex; gap: 6px; align-items: center; margin-top: 8px; flex-wrap: wrap; }
 .form.reply { padding: 8px 12px; border: 0; border-top: 1px solid var(--border); border-radius: 0; max-width: none; }
 .form.reply textarea { min-height: 0; max-height: 12em; padding: 1px 9px; line-height: var(--control-line); resize: none; }
-.form.reply button[data-addressing] { opacity: 1; }
 .outdated { padding: 6px 20px 2px; font-size: 12px; } .outdated .thread { margin: 6px 0; }
 /* The Review button names the viewer's verdict in the verdict's colour; the merge button names where the viewer's own
    pull request stands, in its tone, which it keeps while its panel is open. */

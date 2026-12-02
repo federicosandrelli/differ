@@ -169,14 +169,21 @@ def auth_problem() -> str | None:
     return "The GitHub CLI (gh) is not signed in." if r.returncode else None
 
 
+class NotFound(commands.CommandError):
+    """GitHub has nothing with an id the query names."""
+
+
 def graphql(query: str, **variables: object) -> dict:
-    """The data GitHub answers a GraphQL query with. Raises CommandError when gh fails or GitHub answers with
-    errors."""
+    """The data GitHub answers a GraphQL query with. Raises NotFound when every error GitHub answers with says it has
+    nothing with an id the query names, and CommandError when gh fails or GitHub answers with other errors."""
     returncode, stderr, out = ask(query, variables, timeout=60)
     errors = out.get("errors") or []
     if returncode or errors:
         messages = "; ".join(e["message"] for e in errors)[: commands.ERROR_MAX]
-        raise commands.CommandError(messages or commands.tail(stderr) or f"gh exited with {returncode}")
+        missing = errors and all(e.get("type") == "NOT_FOUND" for e in errors)
+        raise (NotFound if missing else commands.CommandError)(
+            messages or commands.tail(stderr) or f"gh exited with {returncode}"
+        )
     return out["data"]
 
 

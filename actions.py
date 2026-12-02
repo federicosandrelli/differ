@@ -15,8 +15,9 @@
   rerun                                re-runs a workflow run's failed jobs
   rebuild                              rebuilds the page on the pull request's head commit
   claude, claude_follow_up, claude_reply, claude_delete
-                                       a comment for Claude, the reader's reply in its thread, Claude's reply, its
-                                       removal
+                                       a comment for Claude, the reader's reply in its thread, Claude's reply (on
+                                       GitHub too, with `github`), its removal
+  claude_on_thread                     the reader's message to Claude in a GitHub review thread
   claude_open, claude_close, claude_paste
                                        the embedded session: start it with the terminal's cols and rows and the
                                        model, end it, paste text into its prompt and, with submit, send it
@@ -24,8 +25,6 @@
                                        prompt, unsent (answers whether there was one)
   claude_install                       install Claude Code, or update one too old, in the session's terminal, then
                                        start the session
-  claude_address                       put a review thread in the session's queue of addresses, with the prompt that
-                                       has Claude address it
 
 `answer` reads the fields an action needs, each of its type, runs the action and gives the status of its answer: 404
 for an action it does not know; 400 for a field that is missing or of another type, and for a review or an editor
@@ -116,11 +115,6 @@ def _claude_close(ref: PullRef, body: dict, port: int) -> dict:
 def _claude_paste(ref: PullRef, body: dict, port: int) -> dict:
     session.paste(ref, text_of(body["text"]), body.get("submit") is True)
     return {}
-
-
-@action("claude_address")
-def _claude_address(ref: PullRef, body: dict, port: int) -> dict:
-    return session.address(ref, text_of(body["thread"]), text_of(body["text"]))
 
 
 @action("claude_hold")
@@ -258,6 +252,11 @@ def _claude(ref: PullRef, body: dict, port: int) -> dict:
     )
 
 
+@action("claude_on_thread")
+def _claude_on_thread(ref: PullRef, body: dict, port: int) -> dict:
+    return claude.on_thread(ref, text_of(body["thread"]), text_of(body["body"]), str(body.get("head", "")))
+
+
 @action("claude_follow_up")
 def _claude_follow_up(ref: PullRef, body: dict, port: int) -> dict:
     return claude.follow_up(ref, str(body["id"]), text_of(body["body"]), str(body.get("head", "")))
@@ -265,7 +264,8 @@ def _claude_follow_up(ref: PullRef, body: dict, port: int) -> dict:
 
 @action("claude_reply")
 def _claude_reply(ref: PullRef, body: dict, port: int) -> dict:
-    return claude.reply(ref, str(body["id"]), text_of(body["body"]), count_of(body["seen"]))
+    send = claude.reply_on_github if body.get("github") is True else claude.reply
+    return send(ref, str(body["id"]), text_of(body["body"]), count_of(body["seen"]))
 
 
 @action("claude_delete")

@@ -13,6 +13,7 @@ const CLAUDE_POLL_MS = 5000;
 // its first turn.
 const CLAUDE_BUSY_POLL_MS = 1000;
 const CLAUDE_UNHEARD_MS = 30000;
+const GITHUB_REPLY_RETRY_MS = 3000;
 const CLAUDE_KEY = 'dr:claude';
 // The words of the tag the reader's last message shows while it waits for Claude's reply: queued until Claude reads
 // the thread, then working while Claude works on it (workingOn), else read.
@@ -39,32 +40,40 @@ function pollClaude() {
   const s = CL.session, unheard = !!s?.running && !CL.listening;
   if (!unheard) CL.unheardSince = 0; else if (!CL.unheardSince) CL.unheardSince = Date.now();
   const arming = unheard && Date.now() - CL.unheardSince < CLAUDE_UNHEARD_MS;
-  const busy = s && (s.starting || s.installing || arming || s.working || s.asking || Object.keys(s.addresses || {}).length);
+  const busy = s && (s.starting || s.installing || arming || s.working || s.asking);
   const ms = busy ? CLAUDE_BUSY_POLL_MS : CLAUDE_POLL_MS;
   CL.timer = setTimeout(() => { if (document.visibilityState === 'visible') loadClaude(); else pollClaude(); }, ms);
 }
 // Show the server's answer: the threads when the comments changed, the files when their descriptions changed, the
-// session started or stopped taking quick prompts, or the threads' marks of Claude's work moved (claudeMarks), else
+// session started or stopped taking quick prompts, or the comment that shows Claude working changed (workingOn), else
 // the footer when the session came or went, else the terminal's header when the session moved. A reply being written
-// in a thread that is gone goes with it. The merge state loads again once Claude's work ends, and a held prompt goes
-// into the session once it takes it.
+// in a thread that is gone goes with it. GitHub's comments load again once Claude replied on GitHub, the merge state
+// once Claude's work ends, and a held prompt goes into the session once it takes it.
 function applyClaude(d) {
   const threads = JSON.stringify(d.comments) !== JSON.stringify(CL.comments), footer = d.listening !== CL.listening;
   const descriptions = JSON.stringify(d.descriptions) !== JSON.stringify(CL.descriptions);
   const session = JSON.stringify(d.session) !== JSON.stringify(CL.session);
-  const worked = CL.session?.working && !d.session?.working, ready = quickReady(), marks = claudeMarks();
+  const worked = CL.session?.working && !d.session?.working, ready = quickReady(), marks = workingOn();
+  const posted = (comments) => comments.flatMap(c => c.messages.filter(m => m.github)).length;
+  const replied = CL.loaded && posted(d.comments) > posted(CL.comments);
   const ids = new Set(d.comments.map(c => claudeKey(c.id)));
   for (const key of state.replyOpen.keys()) if (key.startsWith(claudeKey('')) && !ids.has(key)) state.replyOpen.delete(key);
   Object.assign(CL, d, { loaded: true });
   tellShellClaude();
   if (threads) threadsChanged();
-  if (threads || descriptions || ready !== quickReady() || marks !== claudeMarks()) render(); else if (footer || session) renderSide();
+  if (threads || descriptions || ready !== quickReady() || marks !== workingOn()) render(); else if (footer || session) renderSide();
+  if (replied) loadGithubReplies();
   if (worked) watchMerge();
   pasteHeldPrompt();
 }
-// What the threads show of Claude's work besides their comments: where Address with Claude stands for each thread,
-// and the comment that shows Claude working, so it changes only when what the threads show changes.
-const claudeMarks = () => JSON.stringify([termSession().addresses || {}, [...ADDRESSING], workingOn()]);
+// Load GitHub's comments, and once more a moment later when they still lack a reply Claude posted on GitHub, since a
+// read just after a write can miss it.
+async function loadGithubReplies() {
+  await loadComments();
+  const ids = new Set(C.threads.flatMap(t => t.comments.map(x => x.id)));
+  const missing = CL.comments.some(c => c.messages.some(m => typeof m.github === 'string' && !ids.has(m.github)));
+  if (missing) setTimeout(loadComments, GITHUB_REPLY_RETRY_MS);
+}
 // The id of the comment for Claude that Claude works on, or an empty string: the one it read last and has yet to reply
 // to, while Claude works and has worked since it read it (`working_since`, a time in the same format as `read_at`).
 function workingOn() {
@@ -112,6 +121,14 @@ async function followUp(id) {
   state.replyOpen.delete(key);
   await sendClaude('claude_follow_up', { id, body: text }, () => restoreReply(key, text));
 }
+// Send the text of a GitHub review thread's box to Claude, as the reader's message in the thread. When it fails, its
+// text goes back to its box.
+async function sendOnThread(id) {
+  const text = state.replyOpen.get(id) || '';
+  if (!text.trim()) return;
+  state.replyOpen.delete(id);
+  await sendClaude('claude_on_thread', { thread: id, body: text }, () => restoreReply(id, text));
+}
 // Send the reader's text to Claude and show the server's answer. When the server refuses it, undo puts the text back.
 async function sendClaude(action, body, undo) {
   state.busy = true; render();
@@ -125,22 +142,55 @@ async function sendClaude(action, body, undo) {
 }
 
 // ---------- HTML
-// The comments for Claude as threads, shaped like GitHub's: one on the lines the server placed it on in the head
-// commit the page shows, else outdated.
+// The comments for Claude as threads, shaped like GitHub's. One on lines of its own sits on the lines the server placed
+// it on in the head commit the page shows, else is outdated. One in a GitHub review thread shows inside that thread,
+// so it is a thread of its own only once the loaded GitHub threads lack its thread (`gone`).
 function claudeThreads() {
   if (!claudeOn()) return [];
-  return CL.comments.map(c => ({ id: claudeKey(c.id), claude: c, path: c.path, resolved: false, outdated: c.placed.line == null,
-    line: c.placed.line, start_line: c.placed.start_line, side: c.side, original_line: c.line, original_start_line: c.start_line, comments: [] }));
+  const github = new Set(C.threads.map(t => t.id));
+  return CL.comments.flatMap(c => !c.thread ? [{ id: claudeKey(c.id), claude: c, path: c.path, resolved: false, outdated: c.placed.line == null,
+    line: c.placed.line, start_line: c.placed.start_line, side: c.side, original_line: c.line, original_start_line: c.start_line, comments: [] }]
+    : C.loaded && !github.has(c.thread) ? [{ id: claudeKey(c.id), claude: c, gone: true, resolved: false, outdated: false, line: null, comments: [] }] : []);
+}
+// A message of a comment for Claude, the reader's or Claude's, with the tags it carries and the links that end its
+// head.
+function claudeMessageHtml(m, ctx, tags, links = '') {
+  const who = m.author === 'claude' ? `${iconHtml('bot')}<b>Claude</b>` : `<b>${esc(C.viewer || 'you')}</b>`;
+  return `<div class="comment"><div class="chead">${who}<span class="hint">${ago(m.at)}</span>
+    ${tags}${links}</div><div class="cbody">${renderMarkdown(m.body, ctx)}</div></div>`;
+}
+// The tag the reader's last message to Claude in the comment carries while it waits for Claude, by message index.
+function claudeTags(c) {
+  const last = c.messages.map(m => m.author).lastIndexOf('reader');
+  return (i) => i === last && claudeTag(c) ? `<span class="tag claude">${claudeTag(c)}</span>` : '';
+}
+// The comment for Claude in the GitHub review thread with that id, or undefined.
+const claudeOnThread = (id) => claudeOn() ? CL.comments.find(c => c.thread === id) : undefined;
+// The GitHub review thread's comments and, between them by time, the messages of its comment for Claude, each marked
+// local in the place of the GitHub link, since they stay in differ. A reply Claude posted on GitHub keeps its place
+// among the messages, and shows as the GitHub comment it became once that loads: the one with its id, or, when GitHub
+// gave none, the viewer's first one with its text.
+function threadMessagesHtml(f, t) {
+  const ctx = { file: f, thread: t }, c = claudeOnThread(t.id);
+  if (!c) return t.comments.map(x => commentHtml(x, ctx)).join('');
+  const byId = new Map(t.comments.map(x => [x.id, x])), taken = new Set();
+  const copies = c.messages.map(m => {
+    const x = m.github === true ? t.comments.find(x => !taken.has(x.id) && x.author === C.viewer && x.body === m.body) : byId.get(m.github);
+    if (x) taken.add(x.id);
+    return x;
+  });
+  const tags = claudeTags(c), local = '<span class="spacer"></span><span class="kind local" title="Only you see this: it stays in differ">local</span>';
+  const items = [
+    ...t.comments.filter(x => !taken.has(x.id)).map(x => ({ at: x.created, html: commentHtml(x, ctx) })),
+    ...c.messages.map((m, i) => ({ at: m.at, html: copies[i] ? commentHtml(copies[i], ctx, true)
+      : claudeMessageHtml(m, ctx, tags(i), m.github ? '' : local) })),
+  ];
+  return items.sort((a, b) => Date.parse(a.at) - Date.parse(b.at)).map(x => x.html).join('');
 }
 function claudeThreadHtml(f, t) {
-  const c = t.claude, ctx = { file: f, thread: t }, last = c.messages.map(m => m.author).lastIndexOf('reader');
-  const tag = claudeTag(c) ? `<span class="tag claude">${claudeTag(c)}</span>` : '';
-  const messages = c.messages.map((m, i) => {
-    const who = m.author === 'claude' ? `${iconHtml('bot')}<b>Claude</b>` : `<b>${esc(C.viewer || 'you')}</b>`;
-    const del = i === 0 ? `<span class="spacer"></span><a href="#" data-claude-delete="${esc(c.id)}">delete</a>` : '';
-    return `<div class="comment"><div class="chead">${who}<span class="hint">${ago(m.at)}</span>
-      ${i === last ? tag : ''}${del}</div><div class="cbody">${renderMarkdown(m.body, ctx)}</div></div>`;
-  }).join('');
+  const c = t.claude, ctx = { file: f, thread: t }, tags = claudeTags(c);
+  const del = `<span class="spacer"></span><a href="#" data-claude-delete="${esc(c.id)}">delete</a>`;
+  const messages = c.messages.map((m, i) => claudeMessageHtml(m, ctx, tags(i), i === 0 ? del : '')).join('');
   const reply = replyHtml(t, 'Reply to Claude', btn(`data-claude-follow="${esc(c.id)}"`, 'Send to Claude', false, uploading(state.replyOpen.get(t.id) || '')));
   return `<div class="thread card" data-thread="${esc(t.id)}">${threadHead(t)}${messages}${reply}</div>`;
 }
@@ -152,11 +202,12 @@ function claudeDescriptionHtml(f, body, open) {
   const chev = `<button class="chev ghost${open ? ' open' : ''}" data-claude-fold="${esc(f.path)}" aria-label="${open ? 'Hide' : 'Show'} Claude's description" aria-expanded="${open}">${CLAUDE_CHEVRON}</button>`;
   return `<div class="chead">${chev}${iconHtml('bot')}<b>Claude</b></div>${open ? `<div class="cbody">${renderMarkdown(body, { file: f })}</div>` : ''}`;
 }
-// The comments for Claude on files this diff leaves out, for the overview, under the path each one is on.
+// The comments for Claude on files this diff leaves out, for the overview, under the path each one is on, with the
+// GitHub review thread each one in such a thread sits in, then those in GitHub review threads that are gone.
 function claudeOrphansHtml() {
-  const threads = THREADS.orphans.filter(t => t.claude);
-  if (!threads.length) return '';
-  return `<h2>Comments for Claude on files outside this diff</h2>${threads.map(t => `<p class="hint mono">${esc(t.path)}${t.line == null || threadHead(t) ? '' : `:${t.line}`}</p>${claudeThreadHtml(null, t)}`).join('')}`;
+  const threads = THREADS.orphans.filter(t => t.claude ? !t.gone : claudeOnThread(t.id)), gone = THREADS.orphans.filter(t => t.gone);
+  return (threads.length ? `<h2>Comments for Claude on files outside this diff</h2>${threads.map(t => `<p class="hint mono">${esc(t.path)}${t.line == null || threadHead(t) ? '' : `:${t.line}`}</p>${t.claude ? claudeThreadHtml(null, t) : threadHtml(null, t)}`).join('')}` : '')
+    + (gone.length ? `<h2>Comments for Claude in GitHub threads that are gone</h2>${gone.map(t => claudeThreadHtml(null, t)).join('')}` : '');
 }
 // Where the session stands, as the class of its dot: `ask` while Claude waits for the reader's answer to a question,
 // `work` while Claude works, `on` while a session listens, `wait` while the session starts, Claude Code installs or
@@ -194,7 +245,7 @@ function claudeFootHtml() {
 }
 
 // ---------- actions
-const CLAUDE_ATTRS = '[data-claude-delete],[data-claude-follow],[data-claude-fold]';
+const CLAUDE_ATTRS = '[data-claude-delete],[data-claude-follow],[data-claude-thread],[data-claude-fold]';
 async function claudeClick(t) {
   const d = t.dataset;
   CL.error = '';
@@ -205,6 +256,7 @@ async function claudeClick(t) {
     return;
   }
   if (d.claudeFollow !== undefined) { await followUp(d.claudeFollow); return; }
+  if (d.claudeThread !== undefined) { await sendOnThread(d.claudeThread); return; }
   if (d.claudeDelete !== undefined) {
     try { await postClaude('claude_delete', { id: d.claudeDelete }); } catch (e) { CL.error = e.message; renderSide(); }
   }

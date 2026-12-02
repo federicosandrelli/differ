@@ -159,9 +159,11 @@ function bodyHtml(c, ctx) {
     .forEach((el) => el.setAttribute('srcset', imageSrcset(el.getAttribute('srcset'))));
   return t.innerHTML;
 }
-function commentHtml(c, ctx) {
+// A GitHub comment. One that Claude posted (`byClaude`) names Claude, and the account it went out with.
+function commentHtml(c, ctx, byClaude = false) {
   const links = !c.url ? '' : `${c.pending ? `<a href="#" data-delete="${esc(c.id)}">delete</a>` : ''}<a href="${c.url}" target="_blank" title="Open on GitHub">↗</a>`;
-  return `<div class="comment ${c.pending ? 'pending' : ''}"><div class="chead"><b>${esc(c.author)}</b><span class="hint">${ago(c.created)}</span>
+  const who = byClaude ? `${iconHtml('bot')}<b>Claude</b><span class="hint">as ${esc(c.author)}</span>` : `<b>${esc(c.author)}</b>`;
+  return `<div class="comment ${c.pending ? 'pending' : ''}"><div class="chead">${who}<span class="hint">${ago(c.created)}</span>
     ${c.pending ? '<span class="tag pending">pending</span>' : ''}${c.sending ? '<span class="tag sending">sending</span>' : ''}<span class="spacer"></span>${links}</div>
     <div class="cbody">${bodyHtml(c, ctx)}</div></div>`;
 }
@@ -176,41 +178,11 @@ function threadHtml(f, t) {
   if (t.resolved && !state.openThreads.has(t.id)) {
     return `<div class="thread card folded" data-thread-open="${esc(t.id)}">✓ Resolved${t.resolved_by ? ` by ${esc(t.resolved_by)}` : ''} · ${esc(first.author)}: <span class="hint">${esc(excerpt(first.body))}</span> · ${plural(n, 'comment')}</div>`;
   }
-  const head = threadHead(t), held = uploading(state.replyOpen.get(t.id) || '');
-  const reply = t.local ? '' : replyHtml(t, t.resolved || !claudeOn() ? 'Reply' : 'Reply, or add context for Claude', `${btn(`data-reply-send="${esc(t.id)}"`, 'Reply', false, held)}
-    ${addressButton(t, held)}${btn(`data-resolve="${esc(t.id)}" data-resolved="${t.resolved ? 0 : 1}"`, t.resolved ? 'Unresolve' : 'Resolve')}
+  const head = threadHead(t), held = uploading(state.replyOpen.get(t.id) || ''), toClaude = !t.resolved && claudeOn() && t.comments.some(c => !c.pending);
+  const reply = t.local ? '' : replyHtml(t, toClaude ? 'Reply, or write to Claude' : 'Reply', `${btn(`data-reply-send="${esc(t.id)}"`, 'Reply', false, held)}
+    ${toClaude ? btn(`data-claude-thread="${esc(t.id)}"`, 'Send to Claude', false, held) : ''}${btn(`data-resolve="${esc(t.id)}" data-resolved="${t.resolved ? 0 : 1}"`, t.resolved ? 'Unresolve' : 'Resolve')}
     ${t.resolved ? `<button data-thread-close="${esc(t.id)}">Hide</button>` : ''}`);
-  return `<div class="thread card ${t.resolved ? 'is-resolved' : ''}" data-thread="${esc(t.id)}">${head}${t.comments.map(c => commentHtml(c, { file: f, thread: t })).join('')}${reply}</div>`;
-}
-// Where Address with Claude stands for a thread: `queued` from the click until Claude works on it, `working` while
-// Claude does, or '' when Claude has it in neither way.
-const addressState = (t) => ADDRESSING.has(t.id) ? 'queued' : (termSession().addresses || {})[t.id] || '';
-// The threads whose Address with Claude is on its way to the server.
-const ADDRESSING = new Set();
-const ADDRESS_STATES = {
-  queued: ['wait', 'Queued for Claude', 'Claude addresses this thread once it is done with what comes before it.'],
-  working: ['work', 'Claude working', 'Claude is addressing this thread. The terminal shows how it goes.'],
-};
-// The button that has the Claude session address an unresolved thread, with the text of the thread's box as context.
-// While the session can't take the prompt, the button shows disabled, with the reason as its tooltip, and while `held`,
-// it shows disabled without one. Once clicked, it says that the thread is queued for Claude, then that Claude works on
-// it.
-function addressButton(t, held) {
-  if (t.resolved || !claudeOn()) return '';
-  const now = ADDRESS_STATES[addressState(t)];
-  if (now) return `<button class="on" data-addressing title="${esc(now[2])}" disabled><span class="dot ${now[0]}"></span>${now[1]}</button>`;
-  const block = quickBlock();
-  return btn(`data-address-thread="${esc(t.id)}"${block ? ` title="${esc(block)}"` : ''}`, 'Address with Claude', false, block || held);
-}
-// The prompt that has Claude address the GitHub review thread `t`: the thread's lines and every comment of it, quoted,
-// then the reader's note on it, when they wrote one.
-function addressPrompt(t, note = '') {
-  const [start, line] = t.outdated ? [t.original_start_line, t.original_line] : [t.start_line, t.line];
-  const where = `\`${t.path}\`${line == null ? '' : `, ${linesText(start, line, t.side)}`}${t.outdated ? ' (outdated: the code changed since)' : ''}`;
-  const quote = (text) => text.split(/\r?\n/).map(l => `> ${l}`).join('\n');
-  const comments = t.comments.map(c => `${c.author} wrote (${c.url}):\n${quote(c.body)}`).join('\n\n');
-  const mine = note.trim() ? `\n\nMy own note on it:\n${quote(note.trim())}` : '';
-  return { label: 'Address with Claude', text: `Address this review thread of this pull request, on ${where}:\n\n${comments}${mine}\n\nThe branch may have moved since the thread started, so read the file and the pull request's diff to find the code it means. Make the change the thread asks for, then commit and push. When the thread asks a question, or you judge the change wrong, tell me here instead of changing the code. Don't reply on GitHub.` };
+  return `<div class="thread card ${t.resolved ? 'is-resolved' : ''}" data-thread="${esc(t.id)}">${head}${threadMessagesHtml(f, t)}${reply}</div>`;
 }
 // The foot of a thread: its box, a line that grows with its text, which every thread shows, with the thread's buttons below.
 function replyHtml(t, placeholder, buttons) {
@@ -221,19 +193,6 @@ function replyHtml(t, placeholder, buttons) {
 function fitLine(box) {
   box.style.height = '';
   box.style.height = `${box.scrollHeight + box.offsetHeight - box.clientHeight}px`;
-}
-// Address the thread with Claude, with the text of its box as the reader's note, which leaves the box. The server
-// queues the prompt and sends it once Claude is free. When the server refuses it, the note goes back to the box.
-async function addressThread(t) {
-  if (!quickReady() || addressState(t)) return;
-  const note = state.replyOpen.get(t.id) || '';
-  state.replyOpen.delete(t.id);
-  ADDRESSING.add(t.id); CL.error = ''; render();
-  try {
-    if (!TERM.open) await openTerminal(false);
-    await api('claude_address', { thread: t.id, text: addressPrompt(t, note).text });
-    await loadClaude();
-  } catch (e) { CL.error = `Claude: ${e.message}`; restoreReply(t.id, note); } finally { ADDRESSING.delete(t.id); render(); }
 }
 function composeHtml(f, c) {
   const where = linesText(c.startLine, c.line, c.side), held = uploading(c.text);
@@ -542,7 +501,7 @@ function textareaKey(e) {
   if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') { const b = form && form.querySelector('button.primary, button[data-submit="COMMENT"], button[data-reply-send], button[data-claude-follow]'); if (b && !b.disabled) b.click(); e.preventDefault(); }
   else if (e.key === 'Escape') e.target.blur();
 }
-const COMMENT_ATTRS = '[data-compose-cancel],[data-suggest],[data-compose-send],[data-reply-send],[data-address-thread],[data-resolve],[data-delete],[data-thread-open],[data-thread-close],[data-thread-go],[data-outdated],[data-review-panel],[data-submit],[data-discard],[data-conv-send],[data-comments-reload],[data-draft-open],[data-rebuild],[data-attach-dismiss]';
+const COMMENT_ATTRS = '[data-compose-cancel],[data-suggest],[data-compose-send],[data-reply-send],[data-resolve],[data-delete],[data-thread-open],[data-thread-close],[data-thread-go],[data-outdated],[data-review-panel],[data-submit],[data-discard],[data-conv-send],[data-comments-reload],[data-draft-open],[data-rebuild],[data-attach-dismiss]';
 // Handle a click on a comment control; true when the element was one.
 async function commentClick(t, e) {
   const d = t.dataset;
@@ -573,7 +532,6 @@ async function commentClick(t, e) {
     await postComment('reply', { thread: id, body: text }, { replyTo: id, comment: sendingComment(text, true) }, () => restoreReply(id, text));
     return true;
   }
-  if (d.addressThread !== undefined) { const th = shownThreads().find(x => x.id === d.addressThread); if (th) await addressThread(th); return true; }
   if (d.resolve !== undefined) { await post('resolve', { thread: d.resolve, resolved: d.resolved === '1' }); return true; }
   if (d.delete !== undefined) { e.preventDefault(); await post('delete', { comment: d.delete }); return true; }
   if (d.threadOpen !== undefined) { state.openThreads.add(d.threadOpen); render(); return true; }

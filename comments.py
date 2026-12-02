@@ -271,6 +271,23 @@ mutation($pr: ID!, $oid: GitObjectID!, $threads: [DraftPullRequestReviewThread])
     return {"comment": _first_comment_id((data.get("addPullRequestReview") or {}).get("pullRequestReview"))}
 
 
+def review_thread(thread_id: str) -> dict | None:
+    """The review thread with that id as GitHub has it now, without pending comments: its lines, as `_thread` gives
+    them, and its comments, oldest first, each with its author, body, time and link. None when GitHub has no such
+    thread, or none with a submitted comment left."""
+    try:
+        data = graphql(
+            "query($id: ID!) { node(id: $id) { ... on PullRequestReviewThread { %s } } }" % THREAD_FIELDS, id=thread_id
+        )
+    except github.NotFound:
+        return None
+    if not (node := data.get("node")) or not (t := _thread(node, None)):
+        return None
+    keys = ("path", "resolved", "outdated", "line", "start_line", "side", "original_line", "original_start_line")
+    comments = [{"author": c["author"], "body": c["body"], "at": c["created"], "url": c["url"]} for c in t["comments"]]
+    return {**{k: t[k] for k in keys}, "comments": comments}
+
+
 def reply(thread_id: str, body: str) -> dict:
     """Reply in a thread, posted at once. The answer holds the new comment's id as `comment`, or "" when GitHub's
     answer lacks it."""

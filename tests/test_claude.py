@@ -218,6 +218,69 @@ def test_a_reply_written_while_no_session_listens_goes_to_the_next_one_as_a_foll
     ]
 
 
+def test_messages_in_a_github_review_thread_share_one_comment_that_claude_reads_with_the_github_thread(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    github = {"path": "src/app.py", "line": 11, "comments": [{"author": "chris", "body": "What is this?"}]}
+    monkeypatch.setattr(claude.github_comments, "review_thread", lambda t: github if t == "T1" else None)
+    frames: list[str] = []
+    claude.attach(REF, frames.append)
+    (c,) = claude.on_thread(REF, "T1", "What is it?", "abc")["comments"]
+    assert "placed" not in c and c["thread"] == "T1"
+    claude.reply(REF, c["id"], "The fix we talked about.", 1)
+    (c,) = claude.on_thread(REF, "T1", "Reply to chris that it is", "abc")["comments"]
+    assert [json.loads(f)["event"] for f in frames] == ["comment", "follow_up"]
+    assert said(c) == [
+        ("reader", "What is it?"),
+        ("claude", "The fix we talked about."),
+        ("reader", "Reply to chris that it is"),
+    ]
+    assert claude.thread(REF, c["id"]) == {"id": c["id"], "github": github, "messages": c["messages"], "seen": 3}
+
+    # A second GitHub thread gets its own comment.
+    claude.on_thread(REF, "T2", "And this one?", "abc")
+    assert [c.get("thread") for c in claude.read(REF)] == ["T1", "T2"]
+
+
+def test_a_github_thread_that_github_cannot_give_leaves_the_comment_waiting(monkeypatch: pytest.MonkeyPatch) -> None:
+    def fail(thread: str) -> dict:
+        raise claude.commands.CommandError("connection reset")
+
+    monkeypatch.setattr(claude.github_comments, "review_thread", fail)
+    (c,) = claude.on_thread(REF, "T1", "What is it?", "abc")["comments"]
+    with pytest.raises(claude.commands.CommandError):
+        claude.thread(REF, c["id"])
+    assert claude.read(REF)[0]["state"] == "waiting"
+
+    # Once GitHub has the thread no more, Claude still reads the messages, without the GitHub thread.
+    monkeypatch.setattr(claude.github_comments, "review_thread", lambda t: None)
+    assert claude.thread(REF, c["id"])["github"] is None
+    assert claude.read(REF)[0]["state"] == "read"
+
+
+def test_a_reply_on_github_to_a_comment_deleted_meanwhile_says_it_went_out(monkeypatch: pytest.MonkeyPatch) -> None:
+    (c,) = claude.on_thread(REF, "T1", "Reply to chris", "abc")["comments"]
+
+    def post(thread: str, body: str) -> dict:
+        claude.delete(REF, c["id"], "abc")
+        return {"comment": "C9"}
+
+    monkeypatch.setattr(claude.github_comments, "reply", post)
+    with pytest.raises(claude.NoComment, match="went out on GitHub"):
+        claude.reply_on_github(REF, c["id"], "Done.", 1)
+
+
+def test_a_reply_on_github_that_github_refuses_adds_nothing_to_the_thread(monkeypatch: pytest.MonkeyPatch) -> None:
+    def refuse(thread: str, body: str) -> dict:
+        raise claude.commands.CommandError("Resource not accessible")
+
+    monkeypatch.setattr(claude.github_comments, "reply", refuse)
+    (c,) = claude.on_thread(REF, "T1", "Reply to chris", "abc")["comments"]
+    with pytest.raises(claude.commands.CommandError):
+        claude.reply_on_github(REF, c["id"], "Done.", 1)
+    assert said(claude.read(REF)[0]) == [("reader", "Reply to chris")]
+
+
 def test_a_comment_kept_before_threads_had_messages_reads_as_a_thread() -> None:
     old = {"id": "a1", "path": "src/app.py", "line": 11, "start_line": None, "side": "RIGHT", "commit": "abc"}
     claude.write(
