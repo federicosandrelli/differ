@@ -65,5 +65,6 @@ function overviewHtml() {
 }
 // Everything the overview's HTML depends on, so it is rebuilt only when one of them changes.
 function overviewKey() {
-  return JSON.stringify([C.version, C.loaded, C.error, state.busy, claudeMarks(), UPLOADS]);
+  const open = THREADS.orphans.filter(t => state.openThreads.has(t.id)).map(t => t.id);
+  return JSON.stringify([C.version, C.loaded, C.error, state.busy, workingOn(), UPLOADS, open]);
 }

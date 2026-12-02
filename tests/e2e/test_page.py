@@ -1448,60 +1448,70 @@ def close_session(page: Page, server_url: str, pr: str) -> None:
     page.request.post(f"{server_url}/api/acme/widgets/{number}/claude_close", data={}, headers={"Origin": server_url})
 
 
-def test_address_with_claude_waits_for_a_session_that_listens_then_sends_the_thread(
-    page: Page, server_url: str, add_pr: AddPr
+def test_send_to_claude_in_a_github_thread_puts_local_messages_between_its_comments(
+    page: Page, server_url: str
 ) -> None:
-    pr = add_pr(OLD, NEW, branch="address")
-    open_pr(page, server_url, pr)
-    try:
-        button = page.locator("div.thread[data-thread='T1'] button[data-address-thread]")
-        expect(button).to_be_disabled()
-        expect(button).to_have_attribute("title", re.compile("."))
-
-        page.click("#side .foot [data-term-toggle]")
-        expect(button).to_be_enabled(timeout=60000)
-        expect(button).not_to_have_attribute("title", re.compile("."))
-        page.click("#side .foot [data-term-toggle]")
-        box = page.locator("div.thread[data-thread='T1'] textarea[data-reply-text]")
-        box.fill("Keep it short")
-        button.click()
-        expect(page.locator("#termslot .term .xterm")).to_be_visible()
-        page.wait_for_function(f"({TERM_TEXT})().includes('ADDRESS THIS REVIEW THREAD')")
-        page.wait_for_function(f"({TERM_TEXT})().includes('> SAY HI PROPERLY')")
-        page.wait_for_function(f"({TERM_TEXT})().includes('> KEEP IT SHORT')")
-        expect(box).to_have_value("")
-        # The fake claude never sets a title that shows it working, so the thread stays queued.
-        expect(page.locator("div.thread[data-thread='T1'] button[data-addressing]")).to_have_count(1)
-        assert page.evaluate("CL.session.addresses") == {"T1": "queued"}
-        expect(button).to_have_count(0)
-        assert "line 11:" in page.evaluate("addressPrompt(C.threads.find(t => t.id === 'T1')).text")
-    finally:
-        close_session(page, server_url, pr)
-
-
-def test_the_address_prompt_names_the_lines_of_the_thread(page: Page, server_url: str) -> None:
     open_pr(page, server_url)
-    where = """(t) => addressPrompt({ path: 'a.py', comments: [], side: 'RIGHT', outdated: false, start_line: null,
-      line: null, original_start_line: null, original_line: null, ...t }).text.split(':')[0]"""
-    cases = {
-        "{ line: 4 }": "on `a.py`, line 4",
-        "{ start_line: 2, line: 4, side: 'LEFT' }": "on `a.py`, lines 2–4 of the old file",
-        "{ outdated: true, original_line: 7 }": "on `a.py`, line 7 (outdated",
-        "{}": "on `a.py`",
-    }
-    for thread, text in cases.items():
-        assert page.evaluate(f"({where})({thread})").endswith(text)
-    quoted = page.evaluate(
-        "addressPrompt({ path: 'a.py', comments: [{ author: 'bob', url: 'u', body: 'One\\r\\nTwo' }] }).text"
+    api = f"{server_url}/api/acme/widgets/1"
+    thread = page.locator("div.thread[data-thread='T1']")
+    box = thread.locator("textarea[data-reply-text]")
+    box.fill("What is it?")
+    thread.locator("button[data-claude-thread]").click()
+    expect(box).to_have_value("")
+    expect(thread.locator(".comment")).to_have_count(2)
+    expect(thread.locator(".comment").nth(1).locator(".kind.local")).to_have_count(1)
+    expect(thread.locator(".tag.claude")).to_have_text("queued for Claude")
+    sent = page.evaluate("CL.comments.at(-1)")
+    assert sent["thread"] == "T1"
+
+    def reply(body: str, seen: int, **more: object) -> None:
+        answer = page.request.post(
+            f"{api}/claude_reply",
+            data={"id": sent["id"], "seen": seen, "body": body, **more},
+            headers={"Origin": server_url},
+        )
+        assert answer.ok, answer.text()
+        page.evaluate("loadClaude()")
+
+    reply("The fix we talked about.", 1)
+    expect(thread.locator(".comment")).to_have_count(3)
+    expect(thread.locator(".kind.local")).to_have_count(2)
+    box.fill("Reply to bob that it is")
+    thread.locator("button[data-claude-thread]").click()
+    expect(thread.locator(".tag.claude")).to_have_count(1)
+
+    # Claude's reply on GitHub goes out as a GitHub comment, which the page loads and shows in the reply's place.
+    reply("It is the fix we talked about.", 3, github=True)
+    expect(thread.locator("a[title='Open on GitHub']")).to_have_count(2)
+    expect(thread.locator(".cbody")).to_have_text(
+        [
+            "Say hi properly",
+            "What is it?",
+            "The fix we talked about.",
+            "Reply to bob that it is",
+            "It is the fix we talked about.",
+        ]
     )
-    assert "> One\n> Two\n" in quoted
+    last = thread.locator(".comment").last
+    expect(last.locator(".chead")).to_contain_text("Claude")
+    expect(last.locator(".chead")).to_contain_text("as tester")
+    expect(last.locator(".tag")).to_have_count(0)
+    expect(thread.locator(".kind.local")).to_have_count(3)
 
 
-def test_a_resolved_thread_has_no_address_with_claude(page: Page, server_url: str) -> None:
+def test_a_resolved_or_pending_thread_has_no_send_to_claude(page: Page, server_url: str) -> None:
     open_pr(page, server_url)
     page.click("div.thread[data-thread-open='T2']")
     expect(page.locator("div.thread[data-thread='T2'] textarea[data-reply-text]")).to_be_visible()
-    expect(page.locator("div.thread[data-thread='T2'] button[data-address-thread]")).to_have_count(0)
+    expect(page.locator("div.thread[data-thread='T2'] button[data-claude-thread]")).to_have_count(0)
+    expect(page.locator("div.thread[data-thread='T1'] button[data-claude-thread]")).to_have_count(1)
+
+    # A thread with pending comments only, such as one of the viewer's pending review, has none either: GitHub gives
+    # Claude its submitted comments only.
+    page.evaluate(
+        "C.threads.find(t => t.id === 'T1').comments.forEach(c => c.pending = true); threadsChanged(); render()"
+    )
+    expect(page.locator("div.thread[data-thread='T1'] button[data-claude-thread]")).to_have_count(0)
 
 
 @pytest.mark.auto_start
@@ -3407,3 +3417,40 @@ def test_the_chevron_folds_a_description_to_its_title_until_the_reader_unfolds_i
     expect(first.locator(".cbody")).to_have_count(0)
     first.locator("[data-claude-fold]").click()
     expect(first.locator(".cbody")).to_have_text("Adds a and nothing else.")
+
+
+def test_a_comment_for_claude_in_a_github_thread_that_is_gone_shows_in_the_overview(
+    page: Page, server_url: str
+) -> None:
+    open_pr(page, server_url)
+    answer = page.request.post(
+        f"{server_url}/api/acme/widgets/1/claude_on_thread",
+        data={"thread": "T404", "body": "What is it?", "head": ""},
+        headers={"Origin": server_url},
+    )
+    assert answer.ok, answer.text()
+    page.evaluate("loadClaude()")
+    gone = page.locator(".prbody ~ h2", has_text="GitHub threads that are gone")
+    expect(gone).to_have_count(1)
+    page.click("a[data-claude-delete]")
+    expect(gone).to_have_count(0)
+
+
+def test_a_github_thread_on_a_file_outside_the_diff_shows_its_messages_to_claude_in_the_overview(
+    page: Page, server_url: str
+) -> None:
+    open_pr(page, server_url)
+    thread = page.locator("div.thread[data-thread='T1']")
+    thread.locator("textarea[data-reply-text]").fill("What is it?")
+    thread.locator("button[data-claude-thread]").click()
+    expect(thread.locator(".cbody").last).to_have_text("What is it?")
+    local = thread.locator(".kind.local").count()
+    page.evaluate("C.threads.find(t => t.id === 'T1').path = 'elsewhere.py'; threadsChanged(); render()")
+    expect(page.locator(".prbody ~ h2", has_text="Comments for Claude on files outside this diff")).to_have_count(1)
+    expect(thread.locator(".kind.local")).to_have_count(local)
+    expect(thread.locator(".cbody").last).to_have_text("What is it?")
+
+    # Resolved, it folds, and opens again with a click.
+    page.evaluate("C.threads.find(t => t.id === 'T1').resolved = true; threadsChanged(); render()")
+    page.click("div.thread[data-thread-open='T1']")
+    expect(thread.locator(".kind.local")).to_have_count(local)

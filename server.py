@@ -46,8 +46,9 @@ Usage: server.py [port] [--log <path>] [--exit-with-parent]   (default port 8765
   /api/<owner>/<repo>/<number>/claude     GET: the comments for Claude, each placed on the head commit ?head= names,
                                      whether a Claude Code session listens, and where the embedded session stands;
                                      records that the page is open, as serving the page does
-  /api/<owner>/<repo>/<number>/claude_thread?id=<id>   GET: one comment for Claude: its lines, the code it is on,
-                                     every message of its thread and `seen`, the number of those messages
+  /api/<owner>/<repo>/<number>/claude_thread?id=<id>   GET: one comment for Claude: its lines and the code it is
+                                     on, or, in a GitHub review thread, that thread (`github`), then every message
+                                     of its thread and `seen`, the number of those messages
   /api/<owner>/<repo>/<number>/listen     a WebSocket: a Claude Code session listens for the comments for Claude,
                                      one session per pull request (refused from another origin)
   /api/<owner>/<repo>/<number>/terminal   a WebSocket: the page's terminal, relayed to the embedded session's
@@ -450,7 +451,7 @@ class Handler(BaseHTTPRequestHandler):
         try:
             for opcode, payload in ws.messages():
                 if opcode == websocket.BINARY:
-                    session.type_in(ref, payload)
+                    session.write(ref, payload)
                 elif opcode == websocket.TEXT:
                     size = json.loads(payload)
                     session.resize(ref, int(size["cols"]), int(size["rows"]))

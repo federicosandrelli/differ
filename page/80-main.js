@@ -90,7 +90,7 @@ function headerHtml(f, open) {
 // Everything a file's body depends on besides the file itself.
 function bodyKey(f) {
   return JSON.stringify([
-    viewKey(f), C.version, C.pending && C.pending.id, state.busy, [...state.openThreads], state.showOutdated.has(f.path), quickReady(), claudeMarks(), UPLOADS,
+    viewKey(f), C.version, C.pending && C.pending.id, state.busy, [...state.openThreads], state.showOutdated.has(f.path), workingOn(), UPLOADS,
   ]);
 }
 function bodyParts(f) {

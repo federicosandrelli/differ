@@ -3,6 +3,7 @@ from typing import Any
 import pytest
 
 import comments
+import github
 from comments import Verdict
 from github import PullRef
 
@@ -253,6 +254,32 @@ def test_a_reply_answers_its_comment_id(monkeypatch: pytest.MonkeyPatch) -> None
         comments, "graphql", lambda query, **variables: {"addPullRequestReviewThreadReply": {"comment": {"id": "C2"}}}
     )
     assert comments.reply("T1", "Done") == {"comment": "C2"}
+
+
+def test_review_thread_gives_the_thread_as_github_has_it_without_pending_comments(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    node = thread("T1", [comment("C1"), comment("C2", state="PENDING", review="R1")])
+    monkeypatch.setattr(comments, "graphql", lambda query, **variables: {"node": node})
+    assert comments.review_thread("T1") == {
+        "path": "app.py",
+        "resolved": False,
+        "outdated": False,
+        "line": 5,
+        "start_line": None,
+        "side": "RIGHT",
+        "original_line": 5,
+        "original_start_line": None,
+        "comments": [
+            {"author": "ann", "body": "body C1", "at": "2026-10-01T00:00:00Z", "url": "https://github.com/c/C1"}
+        ],
+    }
+
+    def deleted(query: str, **variables: object) -> dict:
+        raise github.NotFound("Could not resolve to a node with the global id of 'T9'")
+
+    monkeypatch.setattr(comments, "graphql", deleted)
+    assert comments.review_thread("T9") is None
 
 
 def test_viewed_reads_every_page_and_keeps_the_viewed_files(monkeypatch: pytest.MonkeyPatch) -> None:

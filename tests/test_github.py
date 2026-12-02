@@ -96,8 +96,19 @@ def test_graphql_names_the_errors_github_answers_with(monkeypatch: pytest.Monkey
     monkeypatch.setattr(
         commands.subprocess, "run", lambda args, **kwargs: subprocess.CompletedProcess(args, 1, answer, b"")
     )
-    with pytest.raises(commands.CommandError, match="^one; two$"):
+    with pytest.raises(commands.CommandError, match="^one; two$") as raised:
         github.graphql("query { viewer { login } }")
+    assert not isinstance(raised.value, github.NotFound)
+
+
+def test_graphql_says_when_github_has_nothing_with_the_id(monkeypatch: pytest.MonkeyPatch) -> None:
+    error = {"type": "NOT_FOUND", "path": ["node"], "message": "Could not resolve to a node with the global id of 'X'"}
+    answer = json.dumps({"data": {"node": None}, "errors": [error]}).encode()
+    monkeypatch.setattr(
+        commands.subprocess, "run", lambda args, **kwargs: subprocess.CompletedProcess(args, 1, answer, b"")
+    )
+    with pytest.raises(github.NotFound, match="Could not resolve"):
+        github.graphql("query($id: ID!) { node(id: $id) { id } }", id="X")
 
 
 @pytest.mark.parametrize(

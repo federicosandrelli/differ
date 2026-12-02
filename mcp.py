@@ -48,7 +48,10 @@ TOOLS: list[dict] = [
         "description": (
             "Read a thread the reader sent to Claude from differ, by the `id` of a frame the Monitor received: its "
             "lines, the code it is on, every message of the thread, oldest first, and `seen`, the number of those "
-            "messages, to send back with your reply."
+            "messages, to send back with your reply. A thread the reader sent from a GitHub review thread holds "
+            "`github` in place of its lines and code: the GitHub thread as it is now, with its lines and its "
+            "comments, which everyone on the pull request sees, or null once GitHub has that thread no more. "
+            "`messages` then holds the reader's messages to you and your replies, which only the reader sees."
         ),
         "inputSchema": {"type": "object", "properties": {"id": {"type": "string"}}, "required": ["id"]},
     },
@@ -59,6 +62,21 @@ TOOLS: list[dict] = [
             "read_thread gave it: `seen` is the number of its messages you read, so differ knows which "
             "of the reader's messages the reply answers. differ shows the reply in the thread on the lines, as "
             "Markdown. Reply once per thread you handle, in one or two plain sentences."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {"id": {"type": "string"}, "body": {"type": "string"}, "seen": {"type": "integer"}},
+            "required": ["id", "body", "seen"],
+        },
+    },
+    {
+        "name": "reply_on_github",
+        "description": (
+            "Reply on GitHub in a thread the reader sent to Claude from a GitHub review thread: one whose "
+            "read_thread answer holds `github`. The reply goes out with the reader's GitHub account, so everyone on "
+            "the pull request sees it. Use it only when the reader asks you to reply on GitHub; answer the reader "
+            "with reply_in_thread otherwise. `id` and `seen` are as for reply_in_thread. The body is Markdown, "
+            "written to the GitHub thread's people, not to the reader."
         ),
         "inputSchema": {
             "type": "object",
@@ -168,8 +186,12 @@ def call(ref: PullRef, name: str, arguments: dict) -> tuple[str, bool]:
             return json.dumps(claude.thread(ref, field(arguments, "id", text_of))), False
         if name == "reply_in_thread":
             thread_id, body = field(arguments, "id", text_of), field(arguments, "body", text_of)
-            c = claude.reply(ref, thread_id, body, field(arguments, "seen", count_of))
-            return f"Replied in the thread on {c['path']}:{c['line']}.", False
+            claude.reply(ref, thread_id, body, field(arguments, "seen", count_of))
+            return f"Replied in thread {thread_id}.", False
+        if name == "reply_on_github":
+            thread_id, body = field(arguments, "id", text_of), field(arguments, "body", text_of)
+            claude.reply_on_github(ref, thread_id, body, field(arguments, "seen", count_of))
+            return f"Replied on GitHub in thread {thread_id}.", False
         if name == "start_thread":
             return start_thread(ref, arguments), False
         if name == "describe_file":

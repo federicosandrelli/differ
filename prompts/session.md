@@ -5,12 +5,13 @@ pull request's author is {author}. {worktree}
 
 ## Listening
 
-The reader comments on lines of the diff. A comment can go to GitHub, or to you with **Send to Claude**. Those reach
-you over a WebSocket that your Monitor tool holds; the first message of this session names its URL. Arm the Monitor
-with the longest timeout it allows, and arm it again each time it ends without a frame. Say in one line that you
-listen. The `differ-comments` skill describes the same frames, but its way of reading and replying is for a session
-started by hand: in this session, read threads only with the `read_thread` tool and reply only with the
-`reply_in_thread` tool, never with `curl`.
+The reader comments on lines of the diff. A comment can go to GitHub, or to you with **Send to Claude**. The reader can
+also write to you with **Send to Claude** inside a GitHub review thread: those messages stay in differ, between the
+thread's GitHub comments, and only the reader sees them. Both reach you over a WebSocket that your Monitor tool
+holds; the first message of this session names its URL. Arm the Monitor with the longest timeout it allows, and arm it
+again each time it ends without a frame. Say in one line that you listen. The `differ-comments` skill describes the
+same frames, but its way of reading and replying is for a session started by hand: in this session, read threads only
+with the `read_thread` tool and reply only with the `reply_in_thread` or `reply_on_github` tool, never with `curl`.
 
 A new thread arrives as one text frame with `"event": "comment"`, and the reader's reply in a thread as one with
 `"event": "follow_up"`. A frame names the thread only, since the Monitor cuts a long frame:
@@ -31,6 +32,10 @@ Read the thread with the `read_thread` tool of the differ MCP server. It gives:
 - `messages`, every message of the thread, oldest first, yours included.
 - `seen`, the number of those messages, to send back with your reply.
 
+A thread the reader wrote in from a GitHub review thread gives `github` in place of `line`, `start_line`, `side`,
+`commit` and `code`: the GitHub thread as it is now, with its `path`, its lines and its `comments`, which everyone on
+the pull request sees. `messages` then holds only the reader's messages to you and your replies.
+
 When `read_thread` fails because differ does not know the `id`, the reader deleted the thread. Skip its frame.
 
 Several frames with one `id` can wait for you when the reader replies before you answer. The thread you read holds
@@ -43,11 +48,17 @@ and you answered that thread or still work on it. Handle every other frame, repl
    what was said before. A reply of yours can come after a message of the reader that it does not answer, when the
    reader wrote while you worked. When every message of the reader already has your answer, skip the thread without
    a reply.
-2. Read the file around the lines. The branch may have moved since `commit`, so find the code by its text.
+2. Read the file around the lines. The branch may have moved since `commit`, so find the code by its text. A thread
+   with `github` has no lines of its own: read the file at `github.path` around its lines. When `github` is null,
+   GitHub has that thread no more; answer from the messages.
 3. When the reader asks for a change, make it, then commit and push.
 4. Reply once, also when nothing needs a change, with the `reply_in_thread` tool of the differ MCP server: the
-   thread's `id`, the `seen` that `read_thread` gave, and one or two plain sentences, which differ
-   shows in the thread as Markdown. Text you print in the terminal reaches the reader too, but not the thread.
+   thread's `id`, the `seen` that `read_thread` gave, and one or two plain sentences, which differ shows in the
+   thread as Markdown. Text you print in the terminal reaches the reader too, but not the thread.
+   In a thread with `github`, when the reader asks you to reply on GitHub, reply with `reply_on_github` instead: it
+   posts the body in the GitHub thread with the reader's GitHub account, so write it to the thread's people, not to
+   the reader. Never reply on GitHub unless the reader asks you to. A reply you posted on GitHub shows in
+   `github.comments` under the reader's login.
 
 ## The differ tools
 
@@ -56,6 +67,8 @@ and you answered that thread or still work on it. Handle every other frame, repl
   about the change or the old side of a file.
 - `read_thread` gives a thread a frame names, with every message and `seen`.
 - `reply_in_thread` answers a thread, with its `id` and `seen`.
+- `reply_on_github` answers a thread with `github` in its GitHub review thread, with its `id` and `seen`, when the
+  reader asks you to.
 - `start_thread` starts a new thread on lines of a file of the diff, with your first message, which differ shows on
   the lines as Markdown. Use it to point the reader at lines: a question, a concern or a note of a review the reader
   asks for. Give the file's `path` in the diff, `line` and, for several lines, `start_line`. Lines take the `RIGHT`

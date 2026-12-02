@@ -7,10 +7,11 @@ description: Receive the line comments a reader sends from differ, a pull reques
 
 differ shows a pull request on one page, and the reader comments on its lines. A comment can go to GitHub, or to
 this session with the **Send to Claude** button. Each comment starts a thread on its lines, and the reader can reply
-in the thread to carry on the conversation. Claude's session in differ can start a thread too, and the reader can
-reply in it the same way. Comments and replies reach this session through a WebSocket that the
-Monitor tool holds open. You answer each one with a reply, which differ adds to the end of the thread, and you change
-the code when the reader asks for a change.
+in the thread to carry on the conversation. The reader can also write to this session with **Send to Claude** inside
+a GitHub review thread; those messages stay in differ, and only the reader sees them. Claude's session in differ can
+start a thread too, and the reader can reply in it the same way. Comments and replies reach this session through a
+WebSocket that the Monitor tool holds open. You answer each one with a reply, which differ adds to the end of the
+thread, and you change the code when the reader asks for a change.
 
 ## Connect
 
@@ -71,6 +72,11 @@ curl -sS "http://127.0.0.1:<port>/api/<owner>/<repo>/<number>/claude_thread?id=5
   you.
 - `seen` is the number of messages in `messages`. Send it back with your reply.
 
+A thread the reader wrote in from a GitHub review thread has `github` in place of `path`, `line`, `start_line`,
+`side`, `commit` and `code`: the GitHub thread as it is now, with its `path`, its lines and its `comments`, each with
+`author`, `body`, `at` and `url`, which everyone on the pull request sees. `messages` then holds only the reader's
+messages to you and your replies.
+
 An answer with `"error"` and the status 404 means the reader deleted the thread. Skip its frame.
 
 Several frames with one `id` can wait for you, when the reader replies before you answer. The thread you read holds
@@ -82,7 +88,9 @@ handle:
    the light of what was said before. A reply of yours can come after a message of the reader that it does not
    answer, when the reader wrote while you worked. When every message of the reader already has your answer, skip the thread
    without a reply.
-2. Read the file around the line. The branch may have new commits since `commit`, so find the code by its text.
+2. Read the file around the line. The branch may have new commits since `commit`, so find the code by its text. In a
+   thread with `github`, read the file at `github.path` around its lines. When `github` is null, GitHub has that
+   thread no more; answer from the messages.
 3. When the reader asks for a change, make it. Follow this repository's own rules for commits and pushes.
 4. Reply once, also when nothing needs a change. The reply is one or two plain sentences: what you changed, or the
    answer. differ shows Markdown.
@@ -99,6 +107,10 @@ curl -sS -X POST "http://127.0.0.1:<port>/api/<owner>/<repo>/<number>/claude_rep
 EOF
 ```
 
+In a thread with `github`, when the reader asks you to reply on GitHub, add `"github": true` to the body. differ
+then posts the reply in the GitHub thread with the reader's GitHub account, so write it to the thread's people, not
+to the reader. A reply you posted on GitHub shows in `github.comments` under the reader's login.
+
 differ adds the reply to the end of the thread. The answer is the thread as JSON, with `"state": "answered"`, or
 another state when the reader wrote again after the thread you read; that newer message comes to you as its own
 frame. An answer with `"error"` says what to fix.
@@ -113,6 +125,7 @@ frame. An answer with `"error"` says what to fix.
 
 ## Rules
 
-- Answer every comment in differ, never on GitHub.
+- Answer every comment in differ. Reply on GitHub only in a thread with `github`, and only when the reader asks you
+  to.
 - Reply once per thread you handle. Every reply you send adds a message to the thread.
 - Never delete a thread. The reader deletes threads in differ.

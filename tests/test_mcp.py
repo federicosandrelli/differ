@@ -55,6 +55,7 @@ def test_tools_list_names_the_tools_with_their_schemas() -> None:
         "pull_request_diff",
         "read_thread",
         "reply_in_thread",
+        "reply_on_github",
         "start_thread",
         "describe_file",
     ]
@@ -86,14 +87,14 @@ def test_the_token_is_per_pull_request_and_checked_in_the_authorization_header()
     }
 
 
-def test_reply_in_thread_answers_the_thread_and_names_its_lines() -> None:
+def test_reply_in_thread_answers_the_thread() -> None:
     claude.add(REF, path="src/app.py", line=11, start_line=None, side="RIGHT", commit="abc", code=["x"], body="Why?")
     (c,) = claude.fetch(REF, "abc")["comments"]
     answer = result(
         "tools/call", {"name": "reply_in_thread", "arguments": {"id": c["id"], "body": "Because.", "seen": 1}}
     )
     assert answer == {
-        "content": [{"type": "text", "text": "Replied in the thread on src/app.py:11."}],
+        "content": [{"type": "text", "text": f"Replied in thread {c['id']}."}],
         "isError": False,
     }
     (c,) = claude.fetch(REF, "abc")["comments"]
@@ -330,3 +331,27 @@ def test_the_endpoint_wants_the_pull_requests_token_and_needs_no_origin() -> Non
 def test_a_get_on_the_endpoint_gets_405() -> None:
     status, body = get("/api/acme/widgets/1/mcp")
     assert status == 405 and body == b""
+
+
+def test_reply_on_github_posts_in_the_review_thread_and_refuses_a_thread_in_differ_only(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    posted: list[tuple[str, str]] = []
+    monkeypatch.setattr(claude.github_comments, "reply", lambda t, body: posted.append((t, body)) or {"comment": "C9"})
+    (c,) = claude.on_thread(REF, "T1", "Tell bob it is the fix we talked about", "abc")["comments"]
+    arguments = {"id": c["id"], "body": "It is the fix we talked about.", "seen": 1}
+    answer = result("tools/call", {"name": "reply_on_github", "arguments": arguments})
+    assert answer == {
+        "content": [{"type": "text", "text": f"Replied on GitHub in thread {c['id']}."}],
+        "isError": False,
+    }
+    assert posted == [("T1", "It is the fix we talked about.")]
+    (c,) = claude.fetch(REF, "abc")["comments"]
+    assert c["state"] == "answered" and c["messages"][-1]["github"] == "C9"
+
+    claude.add(REF, path="src/app.py", line=11, start_line=None, side="RIGHT", commit="abc", code=["x"], body="Why?")
+    on_lines = claude.fetch(REF, "abc")["comments"][-1]
+    arguments = {"id": on_lines["id"], "body": "Because.", "seen": 1}
+    answer = result("tools/call", {"name": "reply_on_github", "arguments": arguments})
+    assert answer["isError"] and "reply_in_thread" in answer["content"][0]["text"]
+    assert len(posted) == 1

@@ -3,9 +3,12 @@ the session that listens for them.
 
 A pull request's comments live in its `records.COMMENTS` record, oldest first, and the descriptions Claude gives its
 files in its `records.DESCRIPTIONS` record, until `session.sweep` expires the pull request. Each comment is a thread on
-its lines: the reader's messages and Claude's replies, oldest first. Claude can start a thread too (`start_thread`). A session listens over a WebSocket, one session
-per pull request. While one listens, a new comment, or the reader's reply in a thread, goes to it at once as a text
-frame, and when one connects, every thread without Claude's reply to the reader's last message goes to it."""
+its lines: the reader's messages and Claude's replies, oldest first. Claude can start a thread too (`start_thread`). A
+comment can also sit in a GitHub review thread (`on_thread`) instead of on lines of its own: its messages stay in
+differ, and only a reply of Claude's can go to GitHub, with `reply_on_github`. A session
+listens over a WebSocket, one session per pull request. While one listens, a new comment, or the reader's reply in a
+thread, goes to it at once as a text frame, and when one connects, every thread without Claude's reply to the
+reader's last message goes to it."""
 
 from __future__ import annotations
 
@@ -25,6 +28,7 @@ from typing import Literal
 import build
 import classify
 import commands
+import comments as github_comments
 import fields
 import records
 from github import PullRef
@@ -55,6 +59,10 @@ class Busy(Exception):
 
 class NoComment(fields.Invalid):
     """The pull request has no Claude comment with that id."""
+
+
+class OnLines(fields.Invalid):
+    """The comment sits on lines of its own, not in a GitHub review thread."""
 
 
 class Started(fields.Invalid):
@@ -108,12 +116,17 @@ def message(author: Author, body: str, at: str) -> dict:
     return {"author": author, "body": body, "at": at}
 
 
+def on_github_thread(c: dict) -> bool:
+    """Whether the comment sits in a GitHub review thread, whose id is its `thread`, instead of on lines of its own."""
+    return bool(c.get("thread"))
+
+
 def answer(ref: PullRef, listening: bool, comments: list[dict], head: str) -> dict:
-    """Whether a session listens on the pull request, its comments, each with the lines it sits on in the head
-    commit (`placed`), and the descriptions Claude gave its files."""
+    """Whether a session listens on the pull request, its comments, each on lines of its own with the lines it sits
+    on in the head commit (`placed`), and the descriptions Claude gave its files."""
     return {
         "listening": listening,
-        "comments": [{**c, "placed": place(ref, c, head)} for c in comments],
+        "comments": [c if on_github_thread(c) else {**c, "placed": place(ref, c, head)} for c in comments],
         "descriptions": descriptions(ref),
     }
 
@@ -193,15 +206,21 @@ def frame(ref: PullRef, c: dict, replay: bool) -> str:
 
 def thread(ref: PullRef, comment_id: str) -> dict:
     """The comment's thread, which Claude reads: where it sits, the code it is on, every message, oldest first, and
-    `seen`, the number of those messages. A thread that waits for Claude is `read` from then on, until Claude replies
-    or the reader writes again, or the listener goes, with `read_at`, the time Claude last read it. Raises NoComment
-    for an unknown id."""
+    `seen`, the number of those messages. A comment in a GitHub review thread gives that thread instead of where it
+    sits, as GitHub has it now (`github`), or None once GitHub has the thread no more. A thread that waits for Claude
+    is `read` from then on, until Claude replies or the reader writes again, or the listener goes, with `read_at`, the
+    time Claude last read it. Raises NoComment for an unknown id, and CommandError when GitHub can't answer."""
+    with lock:
+        c = find(read(ref), comment_id)
+    github = github_comments.review_thread(c["thread"]) if on_github_thread(c) else None
     with lock:
         comments = read(ref)
         c = find(comments, comment_id)
         if c["state"] in ("waiting", "sent", "read"):
             c["state"], c["read_at"] = "read", now()
             write(ref, comments)
+    if on_github_thread(c):
+        return {"id": c["id"], "github": github, "messages": c["messages"], "seen": len(c["messages"])}
     keys = ("id", "path", "line", "start_line", "side", "commit", "code", "messages")
     return {**{k: c[k] for k in keys}, "seen": len(c["messages"])}
 
@@ -256,7 +275,7 @@ def start_thread(
         comments = read(ref)
         where = {"path": path, "line": line, "start_line": start_line, "side": side, "commit": commit}
         for c in comments:
-            if c["messages"][0]["author"] == "claude" and all(c[k] == v for k, v in where.items()):
+            if c["messages"][0]["author"] == "claude" and all(c.get(k) == v for k, v in where.items()):
                 raise Started(f"you started thread {c['id']} on these lines already")
         c = new_thread("claude", path, line, start_line, side, commit, code, body)
         comments.append(c)
@@ -289,6 +308,31 @@ def new_thread(
     }
 
 
+def on_thread(ref: PullRef, thread_id: str, body: str, head: str) -> dict:
+    """Add the reader's message to the comment in the GitHub review thread with that id, made with an id never used
+    before when the thread has none yet, and send it to the session if one listens, else keep it waiting. Answers
+    whether a session listens, and the comments, placed on the head commit."""
+    with lock:
+        comments = read(ref)
+        c = next((c for c in comments if c.get("thread") == thread_id), None)
+        if c is None:
+            c = {"id": uuid.uuid4().hex[:12], "thread": thread_id, "state": "waiting", "messages": []}
+            comments.append(c)
+        listening = wait_for_claude(ref, comments, c, body)
+    return answer(ref, listening, comments, head)
+
+
+def wait_for_claude(ref: PullRef, comments: list[dict], c: dict, body: str) -> bool:
+    """Add the reader's message to the end of the thread of `c`, one of the pull request's `comments`, make it wait
+    for Claude, send it to the session if one listens, and keep the comments. Answers whether a session listens. Call
+    it with the lock held."""
+    c["messages"].append(message("reader", body, now()))
+    c["state"] = "waiting"
+    deliver(ref, comments, [c], replay=False)
+    write(ref, comments)
+    return ref in listeners
+
+
 def find(comments: list[dict], comment_id: str) -> dict:
     for c in comments:
         if c.get("id") == comment_id:
@@ -296,19 +340,36 @@ def find(comments: list[dict], comment_id: str) -> dict:
     raise NoComment(f"no Claude comment {comment_id}")
 
 
-def reply(ref: PullRef, comment_id: str, body: str, seen: int) -> dict:
+def reply(ref: PullRef, comment_id: str, body: str, seen: int, github: str | Literal[True] | None = None) -> dict:
     """Add Claude's reply to the end of a comment's thread. `seen` is the number of the thread's messages that
-    Claude read before it replied. The state becomes `answered` unless the reader wrote after those messages. Answers
-    the comment as kept."""
+    Claude read before it replied. `github` marks a reply that went out on GitHub: the id of the GitHub comment it
+    became, or True when GitHub's answer lacked the id. The state becomes `answered` unless the reader wrote after
+    those messages. Answers the comment as kept."""
     with lock:
         comments = read(ref)
         c = find(comments, comment_id)
         unread = c["messages"][seen:]
-        c["messages"].append(message("claude", body, now()))
+        c["messages"].append({**message("claude", body, now()), **({"github": github} if github else {})})
         if not any(m["author"] == "reader" for m in unread):
             c["state"] = "answered"
         write(ref, comments)
         return c
+
+
+def reply_on_github(ref: PullRef, comment_id: str, body: str, seen: int) -> dict:
+    """Post Claude's reply in the GitHub review thread the comment sits in, with the reader's GitHub account, and add
+    it to the end of the comment's thread as `reply` does. Raises NoComment for an unknown id, also when the reader
+    deleted the comment while the reply went out, OnLines for a comment on lines of its own, and CommandError when
+    GitHub refuses the reply. Answers the comment as kept."""
+    with lock:
+        c = find(read(ref), comment_id)
+    if not on_github_thread(c):
+        raise OnLines("this thread is in differ only: reply with reply_in_thread")
+    posted = github_comments.reply(c["thread"], body)
+    try:
+        return reply(ref, comment_id, body, seen, github=posted["comment"] or True)
+    except NoComment:
+        raise NoComment(f"the reply went out on GitHub, but differ has thread {comment_id} no more") from None
 
 
 def follow_up(ref: PullRef, comment_id: str, body: str, head: str) -> dict:
@@ -316,12 +377,7 @@ def follow_up(ref: PullRef, comment_id: str, body: str, head: str) -> dict:
     else keep it waiting. Answers whether a session listens, and the comments, placed on the head commit."""
     with lock:
         comments = read(ref)
-        c = find(comments, comment_id)
-        c["messages"].append(message("reader", body, now()))
-        c["state"] = "waiting"
-        deliver(ref, comments, [c], replay=False)
-        write(ref, comments)
-        listening = ref in listeners
+        listening = wait_for_claude(ref, comments, find(comments, comment_id), body)
     return answer(ref, listening, comments, head)
 
 
