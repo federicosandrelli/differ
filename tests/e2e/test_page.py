@@ -2665,7 +2665,7 @@ def test_the_reader_asks_for_a_review_from_the_reviewers_panel(page: Page, serve
     try:
         open_pr(page, server_url)
         page.click("#side button[data-reviewers-panel]")
-        people = page.locator("#side .form.reviewers [data-reviewer-add]")
+        people = page.locator("#side .form.reviewers [data-reviewer]")
         expect(people).to_have_count(3)
         search = page.locator("#side input[data-reviewer-search]")
         expect(search).to_be_focused()
@@ -2673,15 +2673,43 @@ def test_the_reader_asks_for_a_review_from_the_reviewers_panel(page: Page, serve
         search.press_sequentially("roe")
         expect(people).to_have_count(1)
         search.press("Enter")
-        expect(page.locator("#side .form.reviewers .line")).to_have_text("bob ✕")
-        expect(search).to_have_value("")
+        expect(page.locator("#side [data-reviewer='bob']")).to_have_attribute("aria-pressed", "true")
+        expect(search).to_have_value("roe")
         expect(search).to_be_focused()
-        expect(people).to_have_count(2)
         assert review_requests(gh_state)[before:] == [["POST", "reviewers[]=bob"]]
+        search.fill("")
+        expect(people).to_have_count(3)
+        expect(people.first).to_have_attribute("data-reviewer", "bob")
         search.press("Escape")
         expect(page.locator("#side .form.reviewers")).to_have_count(0)
         expect(page.locator("#side button[data-reviewers-panel]")).to_be_focused()
     finally:
+        comments_file.write_text(saved)
+
+
+def test_a_person_gets_the_tick_only_once_github_takes_the_change(page: Page, server_url: str, gh_state: Path) -> None:
+    comments_file = gh_state / "comments.json"
+    saved = comments_file.read_text()
+    try:
+        open_pr(page, server_url)
+        page.click("#side button[data-reviewers-panel]")
+        bob = page.locator("#side [data-reviewer='bob']")
+        expect(bob).to_have_attribute("aria-pressed", "false")
+        held = hold_requests(page, "**/api/acme/widgets/1/request_review")
+        bob.click()
+        wait_for(page, lambda: len(held) == 1)
+        expect(bob).to_have_attribute("aria-pressed", "false")
+        answer(held[0])
+        expect(bob).to_have_attribute("aria-pressed", "true")
+        held = hold_requests(page, "**/api/acme/widgets/1/remove_review_request")
+        bob.click()
+        wait_for(page, lambda: len(held) == 1)
+        expect(bob).to_have_attribute("aria-pressed", "true")
+        answer(held[0])
+        expect(bob).to_have_attribute("aria-pressed", "false")
+    finally:
+        page.unroute("**/api/acme/widgets/1/request_review")
+        page.unroute("**/api/acme/widgets/1/remove_review_request")
         comments_file.write_text(saved)
 
 
@@ -2695,18 +2723,17 @@ def test_a_second_enter_while_the_comments_reload_asks_no_one_again(
         page.click("#side button[data-reviewers-panel]")
         search = page.locator("#side input[data-reviewer-search]")
         search.press_sequentially("roe")
-        expect(page.locator("#side [data-reviewer-add]")).to_have_count(1)
+        expect(page.locator("#side [data-reviewer]")).to_have_count(1)
         before = len(review_requests(gh_state))
         held = hold_requests(page, "**/api/acme/widgets/1/comments")
         search.press("Enter")
-        expect(page.locator("#side .form.reviewers .line")).to_have_text("bob ✕")
-        search.press_sequentially("roe")
-        expect(page.locator("#side .form.reviewers")).to_contain_text("No one matches")
+        bob = page.locator("#side [data-reviewer='bob']")
+        expect(bob).to_have_attribute("aria-pressed", "true")
         search.press("Enter")
         wait_for(page, lambda: len(held) >= 1)
         for h in held:
             answer(h)
-        expect(page.locator("#side .form.reviewers .line")).to_have_text("bob ✕")
+        expect(bob).to_have_attribute("aria-pressed", "true")
         assert review_requests(gh_state)[before:] == [["POST", "reviewers[]=bob"]]
     finally:
         page.unroute("**/api/acme/widgets/1/comments")
@@ -2722,15 +2749,19 @@ def test_a_comments_load_started_before_a_removal_brings_no_request_back(
     try:
         open_pr(page, server_url)
         page.click("#side button[data-reviewers-panel]")
+        cat = page.locator("#side [data-reviewer='cat']")
+        expect(page.locator("#side [data-reviewer]")).to_have_count(3)
         held = hold_requests(page, "**/api/acme/widgets/1/comments")
         page.evaluate("void loadComments()")
         wait_for(page, lambda: len(held) == 1)
-        page.click("#side button[data-reviewer-remove='cat']")
+        cat.click()
         wait_for(page, lambda: len(held) == 2)
         answer(held[0])
-        page.wait_for_function("LOADS.applied > 0 && !document.querySelector('#side .form.reviewers .line')")
+        page.wait_for_function(
+            "LOADS.applied > 0 && document.querySelector(\"#side [data-reviewer='cat']\").ariaPressed === 'false'"
+        )
         page.wait_for_timeout(200)
-        expect(page.locator("#side .form.reviewers .line")).to_have_count(0)
+        expect(cat).to_have_attribute("aria-pressed", "false")
         answer(held[1])
         expect(page.locator("#side button[data-reviewers-panel] .count")).to_have_count(0)
     finally:
@@ -2747,14 +2778,15 @@ def test_a_refused_review_request_shows_the_reason_and_keeps_the_search(
         open_pr(page, server_url)
         page.click("#side button[data-reviewers-panel]")
         search = page.locator("#side input[data-reviewer-search]")
-        expect(page.locator("#side [data-reviewer-add]")).to_have_count(3)
+        expect(page.locator("#side [data-reviewer]")).to_have_count(3)
         search.press_sequentially("cat")
-        expect(page.locator("#side [data-reviewer-add]")).to_have_count(1)
+        expect(page.locator("#side [data-reviewer]")).to_have_count(1)
         search.press("Enter")
         expect(page.locator("#side .form.reviewers .err")).to_contain_text("injected failure")
         expect(search).to_have_value("cat")
-        expect(page.locator("#side [data-reviewer-add='cat']")).to_be_enabled()
-        expect(page.locator("#side .form.reviewers .line")).to_have_count(0)
+        cat = page.locator("#side [data-reviewer='cat']")
+        expect(cat).to_be_enabled()
+        expect(cat).to_have_attribute("aria-pressed", "false")
     finally:
         fail.unlink()
 
@@ -2768,11 +2800,15 @@ def test_the_reader_takes_back_a_users_and_a_teams_review_request(page: Page, se
         open_pr(page, server_url)
         expect(page.locator("#side button[data-reviewers-panel] .count")).to_have_text("2")
         page.click("#side button[data-reviewers-panel]")
-        expect(page.locator("#side [data-reviewer-add='cat']")).to_have_count(0)
-        page.click("#side button[data-reviewer-remove='cat']")
-        expect(page.locator("#side [data-reviewer-add='cat']")).to_have_count(1)
-        page.click("#side button[data-reviewer-remove='acme/back-end']")
-        expect(page.locator("#side .form.reviewers .line")).to_have_count(0)
+        people = page.locator("#side [data-reviewer]")
+        expect(people).to_have_count(4)
+        expect(people.nth(0)).to_have_attribute("data-reviewer", "cat")
+        expect(people.nth(1)).to_have_attribute("data-reviewer", "acme/back-end")
+        expect(page.locator("#side [data-reviewer][aria-pressed=true]")).to_have_count(2)
+        page.click("#side [data-reviewer='cat']")
+        expect(page.locator("#side [data-reviewer='cat']")).to_have_attribute("aria-pressed", "false")
+        page.click("#side [data-reviewer='acme/back-end']")
+        expect(page.locator("#side [data-reviewer='acme/back-end']")).to_have_count(0)
         expect(page.locator("#side input[data-reviewer-search]")).to_be_focused()
         assert review_requests(gh_state)[before:] == [
             ["DELETE", "reviewers[]=cat"],

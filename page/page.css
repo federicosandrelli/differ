@@ -284,10 +284,10 @@ tr.notes > td > div.notes > :last-child { margin-bottom: 9px; }
 #side .form.review textarea, #side .form.merge textarea { min-height: 64px; }
 /* The merge panel: a line for the checks and one for the review, the list of checks, and the merge button with the ⋮
    that opens the menu of merge methods, as the editor menu opens. */
-.form.merge .line, .form.reviewers .line { display: flex; align-items: center; gap: 6px; font-size: 12px; }
+.form.merge .line { display: flex; align-items: center; gap: 6px; font-size: 12px; }
 .form.merge .line { margin-bottom: 6px; }
-/* The Reviewers panel: a line per requested reviewer, the search, and the people it matches as a menu under it. */
-.form.reviewers input { width: 100%; margin-top: 8px; }
+/* The Reviewers panel: the search, and under it a menu of the reviewers GitHub asks, then the people it matches. */
+.form.reviewers input { width: 100%; }
 .form.reviewers .found > * { margin-top: 6px; }
 .form.reviewers .people button { min-width: 0; }
 .form.reviewers .people button > .hint { overflow: hidden; text-overflow: ellipsis; }
