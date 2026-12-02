@@ -51,6 +51,8 @@ document.addEventListener('click', (e) => {
   if (EDITOR.menu !== null && !e.target.closest('.editor-pick')) { EDITOR.menu = null; render(); }
   if (state.mergeMenu && !e.target.closest('.merge-pick')) { state.mergeMenu = false; renderSide(); }
   if (TERM.menu && !e.target.closest('.claude-pick')) { TERM.menu = false; renderSide(); }
+  const reviewer = e.target.closest(REVIEWER_ATTRS);
+  if (reviewer) { e.preventDefault(); reviewersClick(reviewer); return; }
   const merge = e.target.closest(MERGE_ATTRS);
   if (merge) { e.preventDefault(); mergeClick(merge); return; }
   const term = e.target.closest(TERM_ATTRS);
@@ -99,6 +101,7 @@ document.addEventListener('input', (e) => {
   if (d.reviewText !== undefined) { state.reviewText = box.value; const b = document.querySelector('[data-submit="REQUEST_CHANGES"]'); if (b) updateRequestChanges(b); return; }
   if (d.convText !== undefined) { state.convText = box.value; return; }
   if (d.mergeText !== undefined) { state.mergeText[d.mergeText] = box.value; return; }
+  if (d.reviewerSearch !== undefined) { searchPeople(box.value); return; }
   if (!box.classList.contains('search')) return;
   state.q = box.value.trim(); state.hit = null;
   render();
@@ -179,6 +182,7 @@ document.addEventListener('keydown', (e) => {
   // The terminal takes every other key while it has focus; xterm.js types through a hidden textarea.
   if (e.target.closest && e.target.closest('.xterm')) return;
   if (e.target.tagName === 'TEXTAREA') { textareaKey(e); return; }
+  if (e.target.closest && e.target.closest('#side .form.reviewers') && reviewersKey(e)) return;
   if (e.key === 'Escape' && EDITOR.menu !== null) { EDITOR.menu = null; render(); return; }
   if (e.key === 'Escape' && state.mergeMenu) { state.mergeMenu = false; renderSide(); return; }
   if (e.key === 'Escape' && TERM.menu) { TERM.menu = false; renderSide(); return; }

@@ -81,18 +81,12 @@ function reviewButton() {
   const look = state.reviewPanel ? 'on' : cls && !n ? cls : 'primary';
   return `<button data-review-panel class="review ${look}">${label}${n ? `<span class="count">${n}</span>` : ''}</button>`;
 }
-// The button that adds the viewer to the requested reviewers of an open or draft pull request, until the viewer is a
-// reviewer.
-function requestReviewButton() {
-  if (C.is_reviewer || !['open', 'draft'].includes(prStatus())) return '';
-  return `<button data-request-review ${state.busy ? 'disabled' : ''}>${iconHtml('person-plus')}Add me as reviewer</button>`;
-}
-// The buttons at the end of the head, once the comments name the viewer: on the viewer's own pull request the merge
-// button, and the Review button only while a pending review waits to go out; on someone else's, the button that adds
-// the viewer as a reviewer and the Review button.
+// The buttons at the end of the head, once the comments name the viewer: the Reviewers button while the pull request
+// is open or a draft; then on the viewer's own pull request the merge button, and the Review button only while a
+// pending review waits to go out; on someone else's, the Review button.
 function headButtons() {
   if (!C.viewer) return '';
-  const own = isOwn(), buttons = (own ? mergeButton() : requestReviewButton()) + (!own || C.pending ? reviewButton() : '');
+  const own = isOwn(), buttons = reviewersButton() + (own ? mergeButton() : '') + (!own || C.pending ? reviewButton() : '');
   return buttons ? `<span class="acts">${buttons}</span>` : '';
 }
 // A section of the sidebar: a band under the head with a hairline below it, such as the rebuild notice, the kind
@@ -123,6 +117,9 @@ function animateSections(side, before) {
 }
 // The parts of the sidebar that scroll on their own, and keep their place when the sidebar renders again.
 const SIDE_SCROLLS = ['.scroll', '.panels', '.checks'];
+// The controls of the sidebar that keep the focus, and a field's selection, when the sidebar renders again, besides
+// the Reviewers panel's buttons (reviewerFocus).
+const SIDE_FOCUS = ['.search', '.list', '[data-reviewer-search]', '[data-reviewers-panel]'];
 function renderSide() {
   // The box keeps the spaces the reader typed around the query, which the search ignores.
   const box = document.querySelector('#side .search');
@@ -139,7 +136,7 @@ function renderSide() {
   const h = `<div class="head"><h1 data-go="overview" title="${title}">${title}</h1>
     <div class="meta">${statusChip()}<span class="links"><span class="file-counts">${plural(FILES.length, 'file')} · ${reviewed} reviewed</span><span class="gh"><a href="${PR.url}" target="_blank">GitHub</a><button class="ghost copy" data-copy-url aria-label="Copy link">${COPY}</button></span></span>${API ? headButtons() : ''}</div></div>
     <div class="panels">${sectionHtml('rebuild', rebuildNotice())}
-    ${commentNotices()}${mergeNotice()}${EDITOR.error ? `<div class="notice err">Open in editor: ${esc(EDITOR.error)} · <a href="#" data-editor-dismiss>dismiss</a></div>` : ''}${state.reviewPanel ? reviewPanelHtml() : ''}${state.mergePanel && isOwn() ? mergePanelHtml() : ''}</div>
+    ${commentNotices()}${mergeNotice()}${EDITOR.error ? `<div class="notice err">Open in editor: ${esc(EDITOR.error)} · <a href="#" data-editor-dismiss>dismiss</a></div>` : ''}${state.reviewersPanel && asksReviewers() ? reviewersPanelHtml() : ''}${state.reviewPanel ? reviewPanelHtml() : ''}${state.mergePanel && isOwn() ? mergePanelHtml() : ''}</div>
     <div class="scroll">${sectionHtml('filters', `<div class="controls">${filterButton('all', 'All')}${filterButton('implementation', 'Implementation')}${filterButton('test', 'Tests')}${filterButton('docs', 'Docs')}</div>`)}
     ${sectionHtml('search', `<div class="searchbar">
       <input type="search" class="search" placeholder="⌘F to search or ⇧⌘F to search files" value="${esc(typed)}" spellcheck="false" title="Enter: next ${state.fileSearch ? 'file' : 'hit'} · Shift+Enter: previous">
@@ -147,8 +144,8 @@ function renderSide() {
     <div class="list" tabindex="0">${renderList()}</div></div>${termSlotHtml()}${claudeFootHtml()}<div class="grip"></div>`;
   const scrolls = SIDE_SCROLLS.map((sel) => document.querySelector(`#side ${sel}`)?.scrollTop || 0);
   const ae = document.activeElement;
-  const focused = ae && (ae.classList.contains('search') ? '.search' : ae.classList.contains('list') ? '.list' : null);
-  const selection = focused && focused !== '.list' ? [ae.selectionStart, ae.selectionEnd, ae.selectionDirection] : null;
+  const focused = ae && (SIDE_FOCUS.find(sel => ae.matches(sel)) || reviewerFocus(ae));
+  const selection = focused && ae.tagName === 'INPUT' ? [ae.selectionStart, ae.selectionEnd, ae.selectionDirection] : null;
   const side = document.getElementById('side'), typing = focused ? null : focusedBox(side);
   const inTerminal = !!TERM.el && TERM.el.contains(ae);
   keepBoxHeights(side);
@@ -160,8 +157,8 @@ function renderSide() {
   if (inTerminal && TERM.term) TERM.term.focus();
   if (SHELL) SHELL.draft(hasDraft());
   SIDE_SCROLLS.forEach((sel, i) => { const el = side.querySelector(sel); if (el) el.scrollTop = scrolls[i]; });
-  if (focused === '.list') document.querySelector('#side .list').focus({ preventScroll: true });
-  else if (focused) { const el = document.querySelector(`#side ${focused}`); if (el) { el.focus({ preventScroll: true }); el.setSelectionRange(...selection); } }
+  const keep = focused && document.querySelector(`#side ${focused}`);
+  if (keep) { keep.focus({ preventScroll: true }); if (selection) keep.setSelectionRange(...selection); }
   refocusBox(side, typing);
   revealActive();
   updateSearchMeta();

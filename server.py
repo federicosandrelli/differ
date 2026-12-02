@@ -39,6 +39,8 @@ Usage: server.py [port] [--log <path>] [--exit-with-parent]   (default port 8765
   /api/<owner>/<repo>/<number>/viewed     GET: the paths of the files the viewer marked viewed on GitHub
   /api/<owner>/<repo>/<number>/editors    GET: the editors installed (GitHub always is), and the names of all the editors
                                      the app knows
+  /api/<owner>/<repo>/<number>/reviewers?q=<text>   GET: the people the viewer can ask for a review whose login
+                                     or name matches the text: the viewer first, then the suggested ones
   /api/<owner>/<repo>/<number>/merge      GET: the merge state: the checks, the review decision, whether GitHub can
                                      merge, the auto-merge request and the merge methods allowed
   /api/<owner>/<repo>/<number>/claude     GET: the comments for Claude, each placed on the head commit ?head= names,
@@ -97,6 +99,7 @@ import mcp
 import merge
 import recent
 import render
+import reviewers
 import session
 import settings
 import websocket
@@ -311,6 +314,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json(comments.fetch(PullRef.from_match(m)))
             if (m := API.match(url.path)) and m["action"] == "viewed":
                 return self.send_json({"viewed": comments.viewed(PullRef.from_match(m))})
+            if (m := API.match(url.path)) and m["action"] == "reviewers":
+                text = (query.get("q") or [""])[0]
+                return self.send_json({"people": reviewers.people(PullRef.from_match(m), text)})
             if (m := API.match(url.path)) and m["action"] == "merge":
                 return self.send_json(merge.fetch(PullRef.from_match(m)))
             if (m := API.match(url.path)) and m["action"] == "claude":

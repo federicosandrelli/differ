@@ -280,11 +280,17 @@ tr.notes > td > div.notes > :last-child { margin-bottom: 9px; }
 #side .head .meta button.merge.on.tone-ok { background: var(--add-bg); border-color: var(--add-fg); color: var(--add-fg); }
 #side .head .meta button.merge.on.tone-warn { background: var(--mod-bg); border-color: var(--mod-fg); color: var(--mod-fg); }
 #side .head .meta button.merge.on.tone-bad { background: var(--del-bg); border-color: var(--del-fg); color: var(--del-fg); }
-#side .form.review, #side .form.merge { margin: 8px 12px; }
+#side .form.review, #side .form.merge, #side .form.reviewers { margin: 8px 12px; }
 #side .form.review textarea, #side .form.merge textarea { min-height: 64px; }
 /* The merge panel: a line for the checks and one for the review, the list of checks, and the merge button with the ⋮
    that opens the menu of merge methods, as the editor menu opens. */
-.form.merge .line { display: flex; align-items: center; gap: 6px; font-size: 12px; margin-bottom: 6px; }
+.form.merge .line, .form.reviewers .line { display: flex; align-items: center; gap: 6px; font-size: 12px; }
+.form.merge .line { margin-bottom: 6px; }
+/* The Reviewers panel: a line per requested reviewer, the search, and the people it matches as a menu under it. */
+.form.reviewers input { width: 100%; margin-top: 8px; }
+.form.reviewers .found > * { margin-top: 6px; }
+.form.reviewers .people button { min-width: 0; }
+.form.reviewers .people button > .hint { overflow: hidden; text-overflow: ellipsis; }
 .form.merge .line .chev { margin-left: -4px; }
 .form.merge .banner { margin-bottom: 8px; }
 .form.merge .actions + .hint { margin-top: 6px; }

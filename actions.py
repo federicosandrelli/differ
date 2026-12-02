@@ -5,7 +5,8 @@
   submit, discard                      the viewer's pending review, sent with a verdict or thrown away
   conversation                         a comment on the conversation
   attach                               uploads an image pasted into a comment box, and answers its link
-  request_review                       adds the viewer to the requested reviewers
+  request_review, remove_review_request
+                                       asks a user for a review, or takes a user's or a team's request back
   viewed                               marks a file viewed or not viewed while the head is the page's
   open                                 opens a file in an editor, on the pull request's branch
   merge, automerge, rebase             merges the pull request, asks GitHub to once it can, or has GitHub rebase the
@@ -42,8 +43,21 @@ import comments
 import editors
 import github
 import merge
+import reviewers
 import session
-from fields import bytes_of, count_of, flag, image_type, line_number, lines_of, one_of, run_id, text_of
+from fields import (
+    bytes_of,
+    count_of,
+    flag,
+    image_type,
+    line_number,
+    lines_of,
+    login_of,
+    one_of,
+    run_id,
+    team_of,
+    text_of,
+)
 from github import PullRef
 
 # An action: the pull request, the request's JSON object and the port this server listens on, to the answer's JSON.
@@ -171,7 +185,13 @@ def _attach(ref: PullRef, body: dict, port: int) -> dict:
 
 @action("request_review")
 def _request_review(ref: PullRef, body: dict, port: int) -> dict:
-    return comments.request_review(ref)
+    return reviewers.request(ref, login_of(body["login"]))
+
+
+@action("remove_review_request")
+def _remove_review_request(ref: PullRef, body: dict, port: int) -> dict:
+    team = flag(body["team"])
+    return reviewers.remove(ref, (team_of if team else login_of)(body["name"]), team)
 
 
 @action("viewed")

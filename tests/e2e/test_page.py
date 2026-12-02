@@ -2652,33 +2652,132 @@ def test_an_approval_of_the_head_commit_names_itself_and_blocks_another(
         comments_file.write_text(saved)
 
 
-def test_the_viewer_adds_themself_as_a_reviewer_of_someone_elses_pull_request(
-    page: Page, server_url: str, gh_state: Path
-) -> None:
+def review_requests(gh_state: Path) -> list[list[str]]:
+    """The calls of the fake gh that ask for a review or take a request back, in order."""
+    calls = [json.loads(line) for line in (gh_state / "calls.log").read_text().splitlines()]
+    return [[c[2], *c[5::2]] for c in calls if c[:2] == ["api", "-X"] and c[3].endswith("/requested_reviewers")]
+
+
+def test_the_reader_asks_for_a_review_from_the_reviewers_panel(page: Page, server_url: str, gh_state: Path) -> None:
     comments_file = gh_state / "comments.json"
     saved = comments_file.read_text()
-    before = len(sent(gh_state, "requestReviews"))
+    before = len(review_requests(gh_state))
     try:
         open_pr(page, server_url)
-        page.click("#side button[data-request-review]")
-        expect(page.locator("#side button[data-request-review]")).to_have_count(0)
-        assert sent(gh_state, "requestReviews")[before:] == [{"pr": "PR_1", "user": "U_tester"}]
+        page.click("#side button[data-reviewers-panel]")
+        people = page.locator("#side .form.reviewers [data-reviewer-add]")
+        expect(people).to_have_count(3)
+        search = page.locator("#side input[data-reviewer-search]")
+        expect(search).to_be_focused()
+        search.press("Enter")
+        search.press_sequentially("roe")
+        expect(people).to_have_count(1)
+        search.press("Enter")
+        expect(page.locator("#side .form.reviewers .line")).to_have_text("bob ✕")
+        expect(search).to_have_value("")
+        expect(search).to_be_focused()
+        expect(people).to_have_count(2)
+        assert review_requests(gh_state)[before:] == [["POST", "reviewers[]=bob"]]
+        search.press("Escape")
+        expect(page.locator("#side .form.reviewers")).to_have_count(0)
+        expect(page.locator("#side button[data-reviewers-panel]")).to_be_focused()
     finally:
         comments_file.write_text(saved)
 
 
-def test_a_reviewer_of_the_pull_request_is_not_offered_to_add_themself(
+def test_a_second_enter_while_the_comments_reload_asks_no_one_again(
     page: Page, server_url: str, gh_state: Path
 ) -> None:
     comments_file = gh_state / "comments.json"
     saved = comments_file.read_text()
-    state = json.loads(saved)
-    state["reviews"].append({**state["reviews"][0], "id": "R2", "author": {"login": "tester"}, "state": "COMMENTED"})
-    comments_file.write_text(json.dumps(state))
     try:
         open_pr(page, server_url)
-        expect(page.locator("#side button[data-review-panel]")).to_be_visible()
-        expect(page.locator("#side button[data-request-review]")).to_have_count(0)
+        page.click("#side button[data-reviewers-panel]")
+        search = page.locator("#side input[data-reviewer-search]")
+        search.press_sequentially("roe")
+        expect(page.locator("#side [data-reviewer-add]")).to_have_count(1)
+        before = len(review_requests(gh_state))
+        held = hold_requests(page, "**/api/acme/widgets/1/comments")
+        search.press("Enter")
+        expect(page.locator("#side .form.reviewers .line")).to_have_text("bob ✕")
+        search.press_sequentially("roe")
+        expect(page.locator("#side .form.reviewers")).to_contain_text("No one matches")
+        search.press("Enter")
+        wait_for(page, lambda: len(held) >= 1)
+        for h in held:
+            answer(h)
+        expect(page.locator("#side .form.reviewers .line")).to_have_text("bob ✕")
+        assert review_requests(gh_state)[before:] == [["POST", "reviewers[]=bob"]]
+    finally:
+        page.unroute("**/api/acme/widgets/1/comments")
+        comments_file.write_text(saved)
+
+
+def test_a_comments_load_started_before_a_removal_brings_no_request_back(
+    page: Page, server_url: str, gh_state: Path
+) -> None:
+    comments_file = gh_state / "comments.json"
+    saved = comments_file.read_text()
+    comments_file.write_text(json.dumps(json.loads(saved) | {"requested": ["cat"]}))
+    try:
+        open_pr(page, server_url)
+        page.click("#side button[data-reviewers-panel]")
+        held = hold_requests(page, "**/api/acme/widgets/1/comments")
+        page.evaluate("void loadComments()")
+        wait_for(page, lambda: len(held) == 1)
+        page.click("#side button[data-reviewer-remove='cat']")
+        wait_for(page, lambda: len(held) == 2)
+        answer(held[0])
+        page.wait_for_function("LOADS.applied > 0 && !document.querySelector('#side .form.reviewers .line')")
+        page.wait_for_timeout(200)
+        expect(page.locator("#side .form.reviewers .line")).to_have_count(0)
+        answer(held[1])
+        expect(page.locator("#side button[data-reviewers-panel] .count")).to_have_count(0)
+    finally:
+        page.unroute("**/api/acme/widgets/1/comments")
+        comments_file.write_text(saved)
+
+
+def test_a_refused_review_request_shows_the_reason_and_keeps_the_search(
+    page: Page, server_url: str, gh_state: Path
+) -> None:
+    fail = gh_state / "fail.txt"
+    fail.write_text("api -X POST repos/acme/widgets/pulls/1/requested_reviewers\n")
+    try:
+        open_pr(page, server_url)
+        page.click("#side button[data-reviewers-panel]")
+        search = page.locator("#side input[data-reviewer-search]")
+        expect(page.locator("#side [data-reviewer-add]")).to_have_count(3)
+        search.press_sequentially("cat")
+        expect(page.locator("#side [data-reviewer-add]")).to_have_count(1)
+        search.press("Enter")
+        expect(page.locator("#side .form.reviewers .err")).to_contain_text("injected failure")
+        expect(search).to_have_value("cat")
+        expect(page.locator("#side [data-reviewer-add='cat']")).to_be_enabled()
+        expect(page.locator("#side .form.reviewers .line")).to_have_count(0)
+    finally:
+        fail.unlink()
+
+
+def test_the_reader_takes_back_a_users_and_a_teams_review_request(page: Page, server_url: str, gh_state: Path) -> None:
+    comments_file = gh_state / "comments.json"
+    saved = comments_file.read_text()
+    comments_file.write_text(json.dumps(json.loads(saved) | {"requested": ["cat", "acme/back-end"]}))
+    before = len(review_requests(gh_state))
+    try:
+        open_pr(page, server_url)
+        expect(page.locator("#side button[data-reviewers-panel] .count")).to_have_text("2")
+        page.click("#side button[data-reviewers-panel]")
+        expect(page.locator("#side [data-reviewer-add='cat']")).to_have_count(0)
+        page.click("#side button[data-reviewer-remove='cat']")
+        expect(page.locator("#side [data-reviewer-add='cat']")).to_have_count(1)
+        page.click("#side button[data-reviewer-remove='acme/back-end']")
+        expect(page.locator("#side .form.reviewers .line")).to_have_count(0)
+        expect(page.locator("#side input[data-reviewer-search]")).to_be_focused()
+        assert review_requests(gh_state)[before:] == [
+            ["DELETE", "reviewers[]=cat"],
+            ["DELETE", "reviewers[]", "team_reviewers[]=back-end"],
+        ]
     finally:
         comments_file.write_text(saved)
 
@@ -2928,7 +3027,6 @@ def test_someone_elses_pull_request_offers_review_and_the_viewers_own_offers_mer
     open_pr(page, server_url, mine(add_pr, gh_state))
     expect(page.locator("#side .head button[data-merge-panel]")).to_have_text("Ready to merge")
     expect(page.locator("#side .head button[data-review-panel]")).to_have_count(0)
-    expect(page.locator("#side .head button[data-request-review]")).to_have_count(0)
 
 
 def test_merging_sends_the_method_the_commit_message_and_the_pages_head_then_drops_the_button(
