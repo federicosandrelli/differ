@@ -337,6 +337,49 @@ def test_classify_lists_other_peoples_merges_newest_merge_first_and_leaves_out_t
     assert sections["merged_others"][1]["at"] == board.seconds("2026-10-20T00:00:00Z")
 
 
+def test_classify_puts_a_pull_request_any_search_finds_merged_under_merged_today_and_drops_a_closed_one() -> None:
+    mine = [pr(1, state="MERGED", merged="2026-10-21T00:00:00Z"), pr(2, state="CLOSED"), pr(3, requested=("bob",))]
+    merged = [pr(1, state="MERGED", merged="2026-10-21T00:00:00Z")]
+    asked = [pr(4, author="ann", state="MERGED", merged="2026-10-21T00:00:00Z", repo="other/x")]
+    involved = [pr(5, author="ann", state="CLOSED"), pr(4, author="ann", repo="other/x")]
+    sections = board.classify(ME, [mine, merged, asked, involved, []], [])
+    numbers = {key: [r["number"] for r in rows] for key, rows in sections.items() if rows}
+    assert numbers == {"merged": [1], "merged_others": [4], "review": [3]}
+
+
+def save_merges() -> None:
+    """A board with the viewer's merged 1 and ann's merged 2, and the viewer's open 3."""
+    merged = [pr(1, state="MERGED", merged="2026-10-21T00:00:00Z")]
+    merged_others = [pr(2, author="ann", state="MERGED", merged="2026-10-22T00:00:00Z")]
+    found = [[pr(3, requested=("bob",))], merged, [], [], [], [], merged_others]
+    save(board.classify(ME, found, ["acme/widgets"]), full=("merged", "merged_others"), repos=("acme/widgets",))
+
+
+def merges(page: str) -> list[str]:
+    return re.findall(r'href="/acme/widgets/pull/(\d+)"', page[page.index('<details class="folded"') :])
+
+
+@pytest.mark.parametrize(
+    ("by", "numbers", "count"), [("all", ["1", "2"], "2+"), ("you", ["1"], "1+"), ("others", ["2"], "1+")]
+)
+def test_html_shows_the_merges_of_the_author_picked_and_counts_each_authors_merges(
+    by: board.AuthorFilter, numbers: list[str], count: str
+) -> None:
+    save_merges()
+    page = board.sections_html(by=by)
+    assert merges(page) == numbers
+    assert column_counts(page)[0] == "1" and column_counts(page)[-1] == count
+    counts = re.findall(r'data-by="(\w+)">[^<]*<span class="count">([^<]*)', page)
+    assert counts == [("you", "1+"), ("others", "1+")]
+
+
+def test_a_full_section_adds_its_plus_to_an_authors_count_only_when_it_holds_that_authors_merges() -> None:
+    save_merges()
+    save(board.load()["sections"], full=("merged",), repos=("acme/widgets",))
+    page = board.sections_html()
+    assert re.findall(r'data-by="(\w+)">[^<]*<span class="count">([^<]*)', page) == [("you", "1+"), ("others", "1")]
+
+
 def sub(page: str, key: str) -> str:
     """The HTML of the list with the key."""
     return re.findall(rf'<section class="sub" data-key="{key}"[^>]*>.*?</section>', page)[0]

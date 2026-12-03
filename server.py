@@ -9,13 +9,15 @@ Usage: server.py [port] [--log <path>] [--exit-with-parent]   (default port 8765
   /                                  the tabbed shell: the start page as a home tab, and a tab per open page
   /home                              the start page: a search bar and the sections of pull requests, drawn
                                      from GitHub's last answer
-  /board?repo=<owner/repo>&cached=1&force=1
+  /board?repo=<owner/repo>&by=you|others&cached=1&force=1
                                      the sections of the start page, as an HTML fragment: your pull requests,
                                      other people's, and the ones opened today, after asking GitHub again (at
                                      most every 30 seconds, unless the followed repositories changed or force=1
                                      is given; with force=1, a 502 when GitHub can't answer). With repo, once per
-                                     followed repository, only the rows of those repositories; with cached=1, from
-                                     GitHub's last answer, without asking again (force=1 then does nothing)
+                                     followed repository, only the rows of those repositories; with by, only your
+                                     merged pull requests or only other people's under Merged today; with
+                                     cached=1, from GitHub's last answer, without asking again (force=1 then does
+                                     nothing)
   /settings                          the body of the settings modal, as an HTML fragment: the followed
                                      repositories, the shortcuts, the file type rules, the folds, the editors,
                                      the cache and the version
@@ -259,7 +261,7 @@ class Handler(BaseHTTPRequestHandler):
                     statuses.join()
                     if "force" in query and not answered:
                         return self.send(502, b"GitHub did not answer", "text/plain; charset=utf-8")
-                return self.send(200, board.sections_html(repos_in(query)).encode())
+                return self.send(200, board.sections_html(repos_in(query), author_in(query)).encode())
             if url.path == "/settings":
                 return self.send(200, settings.settings_html().encode())
             if url.path in ("/open", "/image", LINK) or STATUS.match(url.path) or PAGE.match(url.path):
@@ -554,6 +556,15 @@ class Handler(BaseHTTPRequestHandler):
 def repos_in(query: dict[str, list[str]]) -> list[str]:
     """The repositories named by a query's `repo` parameters, in lower case, as `followed.json` names them."""
     return [name.strip().lower() for name in query.get("repo", [])]
+
+
+def author_in(query: dict[str, list[str]]) -> board.AuthorFilter:
+    """The author a query's `by` parameter names, "all" without one or for one `board.AUTHORS` does not name."""
+    by = query.get("by", [""])[-1]
+    for author in board.AUTHORS:
+        if author == by:
+            return author
+    return "all"
 
 
 def port_taken(port: int) -> str | None:
