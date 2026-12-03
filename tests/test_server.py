@@ -78,7 +78,7 @@ def test_board_asks_github_again_and_answers_the_sections(tmp_path: Path, monkey
     asked = []
     monkeypatch.setattr(server.board, "refresh", lambda force: asked.append(f"board {force}") or True)
     monkeypatch.setattr(server.recent, "refresh", lambda: asked.append("recent"))
-    monkeypatch.setattr(server.board, "sections_html", lambda on: f"<h2>{on}</h2>")
+    monkeypatch.setattr(server.board, "sections_html", lambda on, by: f"<h2>{on}</h2>")
     status, body = get("/board")
     assert status == 200 and body == b"<h2>[]</h2>"
     assert sorted(asked) == ["board False", "recent"]
@@ -90,7 +90,7 @@ def test_board_asks_github_again_and_answers_the_sections(tmp_path: Path, monkey
 def test_a_forced_board_answers_502_when_github_cannot_answer(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(server.board, "refresh", lambda force: False)
     monkeypatch.setattr(server.recent, "refresh", lambda: None)
-    monkeypatch.setattr(server.board, "sections_html", lambda on: "<h2>board</h2>")
+    monkeypatch.setattr(server.board, "sections_html", lambda on, by: "<h2>board</h2>")
     assert get("/board?force=1") == (502, b"GitHub did not answer")
     assert get("/board")[0] == 200
 
@@ -100,9 +100,15 @@ def test_board_draws_the_repositories_named_and_answers_from_the_cache_on_reques
 ) -> None:
     monkeypatch.setattr(server.board, "refresh", lambda force: pytest.fail("a cached board asked GitHub"))
     monkeypatch.setattr(server.recent, "refresh", lambda: pytest.fail("a cached board asked GitHub"))
-    monkeypatch.setattr(server.board, "sections_html", lambda on: f"<h2>{on}</h2>")
+    monkeypatch.setattr(server.board, "sections_html", lambda on, by: f"<h2>{on} {by}</h2>")
     status, body = get("/board?repo=Acme/API&repo=acme%2Fweb&cached=1")
-    assert status == 200 and body == b"<h2>['acme/api', 'acme/web']</h2>"
+    assert status == 200 and body == b"<h2>['acme/api', 'acme/web'] all</h2>"
+
+
+@pytest.mark.parametrize(("by", "author"), [("you", "you"), ("others", "others"), ("all", "all"), ("bogus", "all")])
+def test_board_draws_the_merges_of_the_author_named(monkeypatch: pytest.MonkeyPatch, by: str, author: str) -> None:
+    monkeypatch.setattr(server.board, "sections_html", lambda on, by: f"<h2>{by}</h2>")
+    assert get(f"/board?by={by}&cached=1") == (200, f"<h2>{author}</h2>".encode())
 
 
 def test_settings_serves_the_settings_body(monkeypatch: pytest.MonkeyPatch) -> None:
