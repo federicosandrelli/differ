@@ -31,6 +31,8 @@ main:has(#board) { max-width: 1320px; }
 .folded > summary::-webkit-details-marker { display: none; }
 .folded > summary:hover, .folded > summary:hover h3 { color: var(--accent); }
 .folded > .column { margin-top: 8px; }
+/* A column that picks its rows by author holds a button per author above its list. */
+.authors { display: flex; flex-wrap: wrap; gap: 6px; }
 .none { opacity: var(--dim); }
 .pr { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; }
 /* A card's two lines: the title with the age on the right, then the repository with the reasons on the right. The

@@ -34,12 +34,18 @@ NONE_HTML = '<span class="hint none">None</span>'
 
 class Column(NamedTuple):
     """A column of the start page: its label, the keys of its sections, most urgent first, whether its rows are
-    quiet, and whether it is folded: drawn under the row, closed until the reader opens it."""
+    quiet, whether it is folded: drawn under the row, closed until the reader opens it, and whether the reader can
+    show only the viewer's rows or only other people's (`AuthorFilter`)."""
 
     label: str
     sections: tuple[str, ...]
     quiet: bool = False
     folded: bool = False
+    by_author: bool = False
+
+
+AuthorFilter = Literal["all", "you", "others"]
+AUTHORS: dict[AuthorFilter, str] = {"all": "All", "you": "By you", "others": "By others"}
 
 
 class Group(NamedTuple):
@@ -60,7 +66,7 @@ GROUPS = (
             Column("Drafts", ("draft",)),
             Column("Waiting for a reviewer", ("unreviewed",)),
             Column("Being reviewed", ("others",)),
-            Column("Merged today", ("merged", "merged_others"), quiet=True, folded=True),
+            Column("Merged today", ("merged", "merged_others"), quiet=True, folded=True, by_author=True),
         ),
     ),
 )
@@ -326,31 +332,33 @@ def row(pr: dict, reasons: list[Reason]) -> Row:
 
 def classify(viewer: str, found: list[list[dict]], repos: list[str]) -> dict[str, list[Row]]:
     """The rows of each section from the answers to `queries`, in its order, each section newest first. A pull
-    request shows in one section only."""
+    request shows in one section only. A merged pull request goes to `merged` when it is the viewer's and to
+    `merged_others` otherwise, whichever search found it, even when another search found it open: GitHub's search can
+    still find a pull request as open for a while after it merges. A closed pull request that did not merge shows in
+    none."""
     sections: dict[str, list[Row]] = {
         key: [] for group in GROUPS for column in group.columns for key in column.sections
     }
-    open_mine, merged, asked, involved, reviewed, *rest = found
-    followed_open, merged_others = rest or ([], [])
+    open_mine, _, asked, involved, reviewed, *rest = found
+    followed_open = rest[0] if rest else []
+    merges = {pr["url"]: pr for pr in itertools.chain(*found) if pr.get("state") == "MERGED"}
+    for pr in merges.values():
+        sections["merged" if login(pr) == viewer else "merged_others"].append(row(pr, []))
     for pr in open_mine:
-        key, reasons = own(pr, viewer)
-        sections[key].append(row(pr, reasons))
-    for pr in merged:
-        sections["merged"].append(row(pr, []))
+        if pr.get("state") == "OPEN" and pr["url"] not in merges:
+            key, reasons = own(pr, viewer)
+            sections[key].append(row(pr, reasons))
     asked_urls, reviewed_urls = {pr["url"] for pr in asked}, {pr["url"] for pr in reviewed}
     followed_repos = set(repos)
     seen: set[str] = set()
     for pr in itertools.chain(asked, involved, reviewed, followed_open):
-        if pr["url"] in seen or login(pr) == viewer:
+        if pr["url"] in seen or pr["url"] in merges or login(pr) == viewer or pr.get("state") != "OPEN":
             continue
         seen.add(pr["url"])
         repo = pr["repository"]["nameWithOwner"].lower()
         if placed := other(pr, viewer, pr["url"] in asked_urls, pr["url"] in reviewed_urls, repo in followed_repos):
             key, reasons = placed
             sections[key].append(row(pr, reasons))
-    for pr in merged_others:
-        if pr["url"] not in seen and login(pr) != viewer:
-            sections["merged_others"].append(row(pr, []))
     for rows in sections.values():
         rows.sort(key=lambda r: r["at"], reverse=True)
     return sections
@@ -548,14 +556,42 @@ def footer_html(board: Board) -> str:
     return f'<footer class="start hint">{known}<button class="ghost" data-settings>Settings <kbd>⌘,</kbd></button></footer>'
 
 
-def column_html(column: Column, board: Board) -> str:
+def author_of(r: Row, viewer: str) -> AuthorFilter:
+    return "you" if r["author"] == viewer else "others"
+
+
+def authors_html(rows: list[tuple[str, Row]], board: Board, by: AuthorFilter) -> str:
+    """A button per `AuthorFilter`, marked `data-by`, the one `by` names pressed. Each button but All holds the count
+    of the rows by its author, with a plus when a full section holds some of them. `rows` pairs each row with its
+    section's key."""
+    buttons = []
+    for key, label in AUTHORS.items():
+        pressed = ' class="on" aria-pressed="true"' if key == by else ' aria-pressed="false"'
+        mine = [k for k, r in rows if author_of(r, board["viewer"]) == key]
+        count = "" if key == "all" else count_html(len(mine), any(k in board["full"] for k in mine))
+        buttons.append(f'<button{pressed} data-by="{key}">{label}{count}</button>')
+    return f'<div class="authors" role="group" aria-label="Author">{"".join(buttons)}</div>'
+
+
+def column_html(column: Column, board: Board, by: AuthorFilter = "all") -> str:
     """A column: its label and the count of the rows of its sections, with a plus when one of them is full, then the
     rows of its sections as one list keyed by its first section, the most urgent section first, each section in the
-    board's order. A folded column is a `details` keyed by its first section, closed, with a chevron in its summary."""
-    rows = [r for key in column.sections for r in board["sections"].get(key) or []]
-    full = any(key in board["full"] for key in column.sections)
+    board's order. A column that picks its rows by author shows the buttons that pick them above its list, and only
+    the viewer's rows when `by` is "you", or only other people's when it is "others"; a full section then adds its
+    plus only while it has rows shown. A folded column is a `details` keyed by its first section, closed, with a
+    chevron in its summary."""
+    pairs = [(key, r) for key in column.sections for r in board["sections"].get(key) or []]
+    keys: list[str] | tuple[str, ...] = column.sections
+    authors = ""
+    if column.by_author:
+        authors = authors_html(pairs, board, by)
+        if by != "all":
+            pairs = [(key, r) for key, r in pairs if author_of(r, board["viewer"]) == by]
+            keys = [key for key, _ in pairs]
+    rows = [r for _, r in pairs]
+    full = any(key in board["full"] for key in keys)
     head = f"<h3>{html.escape(column.label)}{count_html(len(rows), full)}</h3>"
-    body = list_html(column.sections[0], column.label, rows, board["viewer"], column.quiet)
+    body = authors + list_html(column.sections[0], column.label, rows, board["viewer"], column.quiet)
     classes = f'class="column{" quiet" if column.quiet else ""}"'
     if column.folded:
         return (
@@ -608,12 +644,13 @@ def repos_html(board: Board, on: list[str]) -> str:
     )
 
 
-def sections_html(on: list[str] | None = None) -> str:
+def sections_html(on: list[str] | None = None, by: AuthorFilter = "all") -> str:
     """The start page's board, once GitHub has answered: the strip of followed repositories, then each group, its
     columns in a row, with its folded columns under the row; then the pull requests opened today and missing from
     every section, then the footer. The board shows the rows of the followed repositories that `on` names, or every row
-    when `on` names no followed repository. A full section adds a plus to its column's count while the board shows only
-    some repositories when it still has rows."""
+    when `on` names no followed repository, and a column that picks its rows by author shows the ones `by` names. A
+    full section adds a plus to its column's count while the board shows only some repositories when it still has
+    rows."""
     board = load()
     chosen = [name for name in board["repos"] if name in (on or [])]
 
@@ -632,8 +669,8 @@ def sections_html(on: list[str] | None = None) -> str:
         strip = f'<div class="strip">{repos_html(board, chosen)}{updated_html(board)}</div>'
         for group in GROUPS:
             row = [c for c in group.columns if not c.folded]
-            parts = "".join(column_html(c, filtered) for c in row)
-            folded = "".join(column_html(c, filtered) for c in group.columns if c.folded)
+            parts = "".join(column_html(c, filtered, by) for c in row)
+            folded = "".join(column_html(c, filtered, by) for c in group.columns if c.folded)
             groups.append(
                 f'<section class="group"><div class="columns" style="--n: {len(row)}">{parts}</div>{folded}</section>'
             )
