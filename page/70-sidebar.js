@@ -164,15 +164,17 @@ function renderSide() {
   updateSearchMeta();
   fitMeta();
 }
-// The head's meta line keeps everything that fits on one line: it gives up the copy button first, then the counts,
-// and keeps the copy button once the counts are gone if it fits then. When the line wraps even without both, both stay
-// hidden.
+// The head's meta line keeps everything that fits on one line: it gives up the copy button first, then the file
+// counts, and keeps the copy button once the file counts are gone if it fits then. Next its buttons hide their labels,
+// again with the copy button if it fits. When the line wraps even then, the copy button, the file counts and the
+// labels stay hidden.
 function fitMeta() {
   const meta = document.querySelector('#side .head .meta'); if (!meta) return;
   const mid = (el) => { const r = el.getBoundingClientRect(); return r.top + r.height / 2; };
   const wraps = () => Math.abs(mid(meta.firstElementChild) - mid(meta.lastElementChild)) > 1;
-  const hide = (...classes) => { meta.classList.remove('no-copy', 'no-counts'); meta.classList.add(...classes); };
-  [[], ['no-copy'], ['no-counts'], ['no-copy', 'no-counts']].some((classes) => { hide(...classes); return !wraps(); });
+  const hide = (...classes) => { meta.classList.remove('no-copy', 'no-counts', 'icons-only'); meta.classList.add(...classes); };
+  const steps = [[], ['no-copy'], ['no-counts'], ['no-copy', 'no-counts'], ['no-counts', 'icons-only'], ['no-copy', 'no-counts', 'icons-only']];
+  steps.some((classes) => { hide(...classes); return !wraps(); });
 }
 // Copy the text, and show a tick for a moment on the button the selector finds once the text is copied.
 function copyText(text, selector) {

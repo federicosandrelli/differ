@@ -25,7 +25,8 @@ table.diff tr.pop mark { animation: fade .25s ease-in-out; }
 #side .head .meta { color: var(--text-secondary); font-size: 12px; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
 #side .head .status { margin: 2px 0; }
 /* The copy button keeps its room beside the GitHub link, and shows while the pointer is on the link or the button. The
-   copy button, then the counts, leave the line when it has no room for them (fitMeta). */
+   copy button, then the file counts, leave the line when it has no room for them, and then the buttons hide their
+   labels (fitMeta). */
 #side .head .links, #side .head .gh { display: inline-flex; align-items: center; white-space: nowrap; }
 #side .head .links { gap: 8px; }
 #side .head .copy { opacity: 0; background: none; color: inherit; }

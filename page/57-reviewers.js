@@ -15,8 +15,7 @@ const asksReviewers = () => !!C.viewer && ['open', 'draft'].includes(prStatus())
 
 function reviewersButton() {
   if (!asksReviewers()) return '';
-  const n = C.requested.length;
-  return `<button data-reviewers-panel class="${state.reviewersPanel ? 'on' : ''}">${iconHtml('person-plus')}Reviewers${n ? `<span class="count">${n}</span>` : ''}</button>`;
+  return iconButton(`data-reviewers-panel class="${state.reviewersPanel ? 'on' : ''}"`, 'person-plus', 'Reviewers', C.requested.length);
 }
 
 // Load the people the search matches. Only the answer to the latest load counts.

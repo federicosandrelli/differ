@@ -91,11 +91,18 @@ function mergeStanding() {
   return ['Ready to merge', 'check-circle', 'ok'];
 }
 const iconHtml = (kind, tone) => `<span class="reason-icon k-${kind}${tone ? ' tone-' + tone : ''}" aria-hidden="true"></span>`;
+// A button with the attributes attrs, an icon, its label (HTML) and a count when count is given. Inside an .icons-only
+// element it shows its icon and count only; its title then shows the label in the tooltip, and its aria-label keeps
+// the label and count for a screen reader.
+function iconButton(attrs, kind, label, count = 0) {
+  const name = count ? `${label} ${count}` : label;
+  return `<button ${attrs} title="${label}" aria-label="${name}">${iconHtml(kind)}<span class="label">${label}</span>${count ? `<span class="count">${count}</span>` : ''}</button>`;
+}
 function mergeButton() {
   const standing = M.loaded && mergeStanding();
   if (!standing) return '';
   const [label, kind, tone] = standing;
-  return `<button data-merge-panel class="merge${tone ? ' tone-' + tone : ''}${state.mergePanel ? ' on' : ''}">${iconHtml(kind)}${label}</button>`;
+  return iconButton(`data-merge-panel class="merge${tone ? ' tone-' + tone : ''}${state.mergePanel ? ' on' : ''}"`, kind, esc(label));
 }
 // Why the merge state failed to load, while the merge button waits for it.
 function mergeNotice() {
