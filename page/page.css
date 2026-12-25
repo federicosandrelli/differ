@@ -135,7 +135,7 @@ html.framed #side .foot .claude-pick { margin-right: -4px; }
 .prbody { max-width: 78ch; } .prbody h3, .prbody h4 { font-size: 14px; margin: 16px 0 6px; } .prbody ul { padding-left: 20px; } .prbody li { margin: 4px 0; }
 .prbody pre { margin: 8px 0; padding: 8px 10px; background: var(--bg-inset); border-radius: var(--radius); overflow-x: auto; }
 .prbody details, .cbody details { margin: 6px 0; } .prbody summary, .cbody summary { cursor: pointer; }
-.prbody img, .cbody img { max-width: 100%; } .prbody img.viewable, .cbody img.viewable { cursor: zoom-in; } .prbody blockquote, .cbody blockquote { margin: 6px 0; padding-left: 10px; border-left: 3px solid var(--border); color: var(--text-secondary); }
+.prbody img, .cbody img { max-width: 100%; border-radius: var(--radius-lg); } .prbody img.viewable, .cbody img.viewable { cursor: zoom-in; } .prbody blockquote, .cbody blockquote { margin: 6px 0; padding-left: 10px; border-left: 3px solid var(--border); color: var(--text-secondary); }
 .prbody .contains-task-list, .cbody .contains-task-list { list-style: none; padding-left: 4px; }
 /* GitHub renders a permalink to code as a Box holding a blob-wrapper table, which sits inside table.diff in a thread. */
 .prbody .Box, .cbody .Box { margin: 6px 0; border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; }
