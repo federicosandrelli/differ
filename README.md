@@ -66,8 +66,11 @@ Every pull request gets a Claude Code session of its own, started when its
 page opens in a tab of differ. Turn Auto start off in the settings to start it from the terminal
 instead. The bot button in the sidebar footer shows its terminal under the
 file tree, and the arrow next to it moves the terminal to a column of its own
-between the tree and the code. differ starts `claude` in a worktree of the
+between the tree and the code. differ starts `claude` on a worktree of the
 repository, on the pull request's branch, kept in `~/.cache/differ/worktrees`.
+Every session starts in the folder `~/.cache/differ/start/differ` with its
+worktree added, so the Claude desktop app lists them all in one folder,
+"differ".
 The session needs Claude Code 2.1.319 or later, and runs on your own login.
 Without Claude Code, or with one that is too old, the terminal shows the setup
 steps: one click installs it with the official installer (or updates it), right
@@ -81,10 +84,11 @@ It starts with Opus 5.5 unless you pick another model in the settings.
   thread. The bot's dot is lit while it listens.
 - The session runs in the permission mode your Claude Code settings choose
   (`permissions.defaultMode`), and it can commit and push. The repository's
-  own `CLAUDE.md`, hooks and settings load, on anyone's pull request, as soon as its tab opens while Auto start is
-  on, even while its page still builds. If you also push to the branch from your own clone, the two can race, and
-  the later push has to rebase.
-- Before each start, differ records the repository's mirror as trusted in
+  own `CLAUDE.md`, skills, commands and agents load, on anyone's pull request, as soon as its tab opens while Auto
+  start is on, even while its page still builds. The hooks, permissions and environment variables in its
+  `.claude/settings.json` don't, since Claude Code reads those from the folder a session starts in only. If you also
+  push to the branch from your own clone, the two can race, and the later push has to rebase.
+- Before each start, differ records the shared folder and the repository's mirror as trusted in
   `~/.claude.json` when that file exists, the entry Claude Code's docs name for
   trusting a folder by hand, so Claude Code does not ask whether you trust the
   folder. Other first-run questions still show in the terminal.

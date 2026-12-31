@@ -10,9 +10,12 @@ to a terminal that connects, so a reloaded page shows what the session showed. T
 set says whether Claude works and on what task. Claude Code's hooks, which the process posts to the pull request's
 `hook` endpoint, say whether Claude asks the reader a question.
 
-Before a start, `trust` records the repository's bare mirror as trusted in Claude Code's config file, so the process
-starts without the folder trust dialog: Claude Code keys the trust of a worktree on its repository, which for the
-pull request's worktree is the mirror.
+Every process starts in one folder, `start_folder`, and gets the pull request's worktree with `--add-dir`: the Claude
+desktop app files a session under the folder it started in, so all of differ's sessions show in one folder there.
+
+Before a start, `trust` records that folder and the repository's bare mirror as trusted in Claude Code's config file,
+so the process starts without a trust dialog: Claude Code keys the trust of a worktree on its repository, which for
+the pull request's worktree is the mirror.
 
 The module lock guards the sessions' state and is never held across a read or write of a pseudoterminal or a socket:
 a session's own `writes` and `sends` locks order those, so a paste the process does not read yet, or a terminal that
@@ -56,11 +59,11 @@ ROOT = Path(__file__).resolve().parent
 PROMPT = ROOT / "prompts" / "session.md"
 # What the shipped prompt says about the worktree, of an open or draft pull request and of a merged or closed one.
 ON_BRANCH = (
-    "This folder is the pull request's worktree on branch {branch}, made from differ's mirror of the repository: commit "
-    "and push from it as you would from any clone, and follow this repository's own rules for commits and pushes."
+    "Its worktree is `{folder}`, on branch {branch}, made from differ's mirror of the repository: commit and push from "
+    "it as you would from any clone, and follow the repository's own rules for commits and pushes."
 )
 DETACHED = (
-    "The pull request is {status}. This folder is its worktree at its head without a branch, since GitHub may have "
+    "The pull request is {status}. Its worktree is `{folder}`, at its head without a branch, since GitHub may have "
     "deleted the branch: read the code and answer, but commit and push nothing."
 )
 # The oldest Claude Code the session runs on: the one the MCP transport, the start flags and the hooks were checked
@@ -206,10 +209,17 @@ def too_old(version: tuple[int, ...]) -> str | None:
     return None
 
 
+def start_folder() -> Path:
+    """The empty folder every pull request's process starts in. The Claude desktop app shows its name."""
+    return build.CACHE / "start" / "differ"
+
+
 def environment() -> dict[str, str]:
     env = {k: v for k, v in os.environ.items() if k not in DROPPED_VARIABLES and not k.startswith(DROPPED_PREFIXES)}
     env["TERM"] = "xterm-256color"
     env["COLORTERM"] = "truecolor"
+    # Claude Code reads the CLAUDE.md files of a folder given with --add-dir only with this variable.
+    env["CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD"] = "1"
     return env
 
 
@@ -286,24 +296,24 @@ def _same(a: os.stat_result | None, b: os.stat_result) -> bool:
     return (a.st_ino, a.st_size, a.st_mtime_ns) == (b.st_ino, b.st_size, b.st_mtime_ns)
 
 
-def system_prompt(ref: PullRef, pr: github.PullRequest, viewer: str) -> str:
-    """The shipped prompt with the pull request, its author, the reader and its worktree filled in."""
+def system_prompt(ref: PullRef, pr: github.PullRequest, viewer: str, folder: Path) -> str:
+    """The shipped prompt with the pull request, its author, the reader and its worktree, `folder`, filled in."""
     worktree = DETACHED if pr.status in claude.ENDED else ON_BRANCH
     return (
         PROMPT.read_text()
         .replace("{ref}", str(ref))
         .replace("{author}", pr.author or "unknown")
         .replace("{viewer}", viewer or "unknown")
-        .replace("{worktree}", worktree.format(branch=pr.head_ref, status=pr.status))
+        .replace("{worktree}", worktree.format(folder=folder, branch=pr.head_ref, status=pr.status))
     )
 
 
-def listen_prompt(ref: PullRef, port: int, pr: github.PullRequest) -> str:
+def listen_prompt(ref: PullRef, port: int, pr: github.PullRequest, folder: Path) -> str:
     """The prompt the process starts with, which makes it arm its Monitor: the only text the server gives Claude."""
     url = f"ws://127.0.0.1:{port}/api/{ref.slug}/{ref.number}/listen"
     where = "without a branch" if pr.status in claude.ENDED else f"on branch {pr.head_ref}"
     return (
-        f"Listen for differ comments on {ref} at {url}. This folder is the pull request's worktree {where}, at head "
+        f"Listen for differ comments on {ref} at {url}. The pull request's worktree is {folder}, {where}, at head "
         f"{pr.head[:12]}. Arm the Monitor first, then say in one line that you listen."
     )
 
@@ -336,8 +346,15 @@ def status(ref: PullRef) -> dict:
         }
 
 
-def hook_settings(ref: PullRef, port: int) -> str:
-    """The `--settings` JSON that has the process post the hooks of QUESTION_TOOL to the pull request's endpoint."""
+def memory_folder(mirror: Path) -> Path:
+    """Where Claude Code keeps its memory of the mirror's repository for a session started in one of its worktrees."""
+    config = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
+    return config / "projects" / re.sub(r"[^a-zA-Z0-9]", "-", os.path.realpath(mirror)) / "memory"
+
+
+def start_settings(ref: PullRef, port: int) -> str:
+    """The `--settings` JSON that has the process post the hooks of QUESTION_TOOL to the pull request's endpoint, and
+    keep its memory per repository, where it would otherwise share one between all that start in `start_folder`."""
     url = f"http://127.0.0.1:{port}/api/{ref.slug}/{ref.number}/hook"
     handler = {
         "type": "http",
@@ -346,7 +363,8 @@ def hook_settings(ref: PullRef, port: int) -> str:
         "timeout": HOOK_TIMEOUT,
     }
     matcher = [{"matcher": QUESTION_TOOL, "hooks": [handler]}]
-    return json.dumps({"hooks": {"PreToolUse": matcher, "PostToolUse": matcher, "PostToolUseFailure": matcher}})
+    hooks = {"PreToolUse": matcher, "PostToolUse": matcher, "PostToolUseFailure": matcher}
+    return json.dumps({"hooks": hooks, "autoMemoryDirectory": str(memory_folder(build.mirror_of(ref)))})
 
 
 def hook(ref: PullRef, event: dict) -> None:
@@ -439,11 +457,12 @@ def _start(ref: PullRef, port: int, generation: int) -> None:
             viewer_read = pool.submit(github.viewer_login)
             pr = github.pull_request(ref)
             folder = checkout.worktree(ref, pr.head, pr.head_ref, pr.from_fork, detached=pr.status in claude.ENDED)
-            mirror = build.mirror_of(ref)
-            try:
-                trust(mirror)
-            except (OSError, ValueError) as exc:
-                sys.stderr.write(f"Could not record the trust of {mirror}: {exc}\n")
+            start_folder().mkdir(parents=True, exist_ok=True)
+            for trusted in (start_folder(), build.mirror_of(ref)):
+                try:
+                    trust(trusted)
+                except (OSError, ValueError) as exc:
+                    sys.stderr.write(f"Could not record the trust of {trusted}: {exc}\n")
             viewer = viewer_read.result()
         with lock:
             s = session_of(ref)
@@ -463,11 +482,14 @@ def _start(ref: PullRef, port: int, generation: int) -> None:
 
 
 def _spawn(s: Session, claude_bin: Path, folder: Path, port: int, pr: github.PullRequest, viewer: str) -> None:
-    """Run Claude Code in a new pseudoterminal and read it in a thread. Call it with the lock held."""
+    """Run Claude Code on the worktree, `folder`, in a new pseudoterminal and read it in a thread. Call it with the
+    lock held."""
     session_flag = ["--resume", s.id] if s.resume else ["--session-id", s.id]
     args = [
         str(claude_bin),
         *session_flag,
+        "--add-dir",
+        str(folder),
         "--model",
         s.model,
         "--setting-sources",
@@ -476,14 +498,14 @@ def _spawn(s: Session, claude_bin: Path, folder: Path, port: int, pr: github.Pul
         "--mcp-config",
         mcp.config(s.ref, port),
         "--settings",
-        hook_settings(s.ref, port),
+        start_settings(s.ref, port),
         "--system-prompt-snapshot",
         "off",
         "--append-system-prompt",
-        system_prompt(s.ref, pr, viewer),
-        listen_prompt(s.ref, port, pr),
+        system_prompt(s.ref, pr, viewer, folder),
+        listen_prompt(s.ref, port, pr, folder),
     ]
-    proc, master = _open(s, args, folder)
+    proc, master = _open(s, args, start_folder())
     s.installing = False
     records.SESSIONS.write(s.ref, {"id": s.id, "resume": s.resume, "pid": proc.pid})
     threading.Thread(target=_read, args=(s, proc, master, port, s.generation), daemon=True).start()

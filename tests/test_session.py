@@ -221,7 +221,9 @@ def test_an_install_after_claude_was_installed_by_hand_starts_the_session(
     assert session.status(REF)["setup"] == ""
 
 
-def test_a_start_runs_claude_in_the_worktree_with_a_new_id_and_the_flags(fake: SimpleNamespace) -> None:
+def test_a_start_runs_claude_in_the_shared_folder_with_the_worktree_added_a_new_id_and_the_flags(
+    fake: SimpleNamespace,
+) -> None:
     session.config_path().parent.mkdir()
     session.config_path().write_text("{}")
     session.start(REF, fake.port, 100, 30)
@@ -230,7 +232,10 @@ def test_a_start_runs_claude_in_the_worktree_with_a_new_id_and_the_flags(fake: S
     (start,) = starts(fake.log)
     args = start["args"]
     session_id = args[args.index("--session-id") + 1]
-    assert len(session_id) == 36 and start["cwd"] == str(fake.folder)
+    assert len(session_id) == 36 and start["cwd"] == os.path.realpath(session.start_folder())
+    assert args[args.index("--add-dir") + 1] == str(fake.folder)
+    assert start["env"]["CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD"] == "1"
+    assert str(fake.folder) in args[args.index("--append-system-prompt") + 1] and str(fake.folder) in args[-1]
     assert args[args.index("--model") + 1] == "claude-opus-5-5"
     assert "--permission-mode" not in args
     assert args[args.index("--setting-sources") + 1] == "user,project,local"
@@ -261,7 +266,15 @@ def test_a_start_runs_claude_in_the_worktree_with_a_new_id_and_the_flags(fake: S
         "installing": False,
     }
     trusted = json.loads(session.config_path().read_text())["projects"]
-    assert trusted == {os.path.realpath(build.mirror_of(REF)): {"hasTrustDialogAccepted": True}}
+    folders = (session.start_folder(), build.mirror_of(REF))
+    assert trusted == {os.path.realpath(folder): {"hasTrustDialogAccepted": True} for folder in folders}
+
+
+def test_each_repository_keeps_a_memory_of_its_own(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.setattr(build, "CACHE", Path("/cache/differ"))
+    settings = json.loads(session.start_settings(REF, 1))
+    projects = tmp_path / "claude-config" / "projects"
+    assert settings["autoMemoryDirectory"] == str(projects / "-cache-differ-repos-acme-widgets-git" / "memory")
 
 
 def test_a_second_open_while_the_session_runs_starts_nothing(fake: SimpleNamespace) -> None:
@@ -735,8 +748,8 @@ def test_a_merged_or_closed_pull_request_gets_a_session_in_a_detached_worktree_t
     session.start(REF, fake.port, 80, 24)
     wait_for(running)
     assert fake.detached == [detached]
-    assert ("commit and push nothing" in session.system_prompt(REF, pr, "me")) == detached
-    assert ("without a branch" in session.listen_prompt(REF, fake.port, pr)) == detached
+    assert ("commit and push nothing" in session.system_prompt(REF, pr, "me", fake.folder)) == detached
+    assert ("without a branch" in session.listen_prompt(REF, fake.port, pr, fake.folder)) == detached
     session.close(REF)
 
 

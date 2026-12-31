@@ -1322,7 +1322,7 @@ TERM_TEXT = """() => {
 }"""
 
 
-def test_the_terminal_runs_the_session_in_the_worktree_and_types_into_it(
+def test_the_terminal_runs_the_session_on_the_worktree_and_types_into_it(
     page: Page, server_url: str, add_pr: AddPr, cache_dir: Path
 ) -> None:
     pr = add_pr(OLD, NEW, branch="terminal")
@@ -1344,7 +1344,7 @@ def test_the_terminal_runs_the_session_in_the_worktree_and_types_into_it(
             re.compile("listening on acme/widgets#"), timeout=60000
         )
         expect(page.locator("#side .foot .dot")).to_have_class(re.compile(r"\bon\b"))
-        page.wait_for_function(f"({TERM_TEXT})().includes({json.dumps(str(worktree))})")
+        page.wait_for_function(f"({TERM_TEXT})().includes({json.dumps(str(cache_dir / 'start' / 'differ'))})")
         assert (worktree / "src" / "app.py").read_text() == NEW["src/app.py"]
 
         # The fake claude echoes what the terminal types in upper case.
