@@ -15,6 +15,19 @@ styles the same kind of thing (pills, counts, notices, buttons), and reuse it.
   list it in `CONTEXT.md`.
 - Tooltips: give the element a `title`. Never draw a tooltip of your own.
 
+## Immediate feedback
+
+Every user action must change the page within 150 ms. The page never waits for a backend call to complete before
+it reacts.
+
+An action that needs backend work has an in-progress state, such as the `sending` tag on a comment. The page shows
+the in-progress state as soon as the user acts. When the backend work ends, the page moves from the in-progress
+state to one of three states:
+
+- the completed state, when the backend work succeeds;
+- the initial state, when the user or the backend cancels the action;
+- a failed state that tells the user what went wrong.
+
 ## File types and languages
 
 Never branch on a path's suffix, or on a file name that names a file type (such as `Makefile`), to choose
