@@ -9,6 +9,7 @@ import build
 import claude
 import github
 import mcp
+import records
 import server
 from github import PullRef
 from helpers import commit_tree, git, make_repo
@@ -58,6 +59,8 @@ def test_tools_list_names_the_tools_with_their_schemas() -> None:
         "reply_on_github",
         "start_thread",
         "describe_file",
+        "categorize_files",
+        "file_categories",
     ]
     assert all("inputSchema" in t and t["description"] for t in tools)
 
@@ -207,6 +210,84 @@ def test_describe_file_removes_the_description_of_a_file_that_left_the_diff(repo
     claude.describe(REF, "dropped.py", "Was in the diff once.")
     assert not describe("dropped.py", "")["isError"]
     assert claude.descriptions(REF) == {}
+
+
+def categorize(*categories: dict) -> dict:
+    return result("tools/call", {"name": "categorize_files", "arguments": {"categories": list(categories)}})
+
+
+def category(name: str, *paths: str) -> dict:
+    return {"name": name, "description": f"The {name} files.", "paths": list(paths)}
+
+
+def test_categorize_files_replaces_the_categories_and_names_the_files_left_without_one(repo: Path) -> None:
+    spaced = {"name": " New\r\n concepts ", "description": " The New concepts files. ", "paths": ["a.py", "a.py"]}
+    assert categorize(spaced, category("Moved", "new.py")) == {
+        "content": [
+            {
+                "type": "text",
+                "text": "Sorted 2 of the diff's 4 files: New concepts (1), Moved (1). "
+                "Without a category, under Other: gone.py, img.bin.",
+            }
+        ],
+        "isError": False,
+    }
+    assert claude.categories(REF) == [category("New concepts", "a.py"), category("Moved", "new.py")]
+    every = categorize(category("New", "a.py", "new.py", "gone.py", "img.bin"))["content"][0]["text"]
+    assert every == "Sorted 4 of the diff's 4 files: New (4)."
+    assert claude.categories(REF) == [category("New", "a.py", "new.py", "gone.py", "img.bin")]
+    assert categorize()["content"][0]["text"] == "Removed the categories."
+    assert claude.categories(REF) == []
+
+
+def test_file_categories_gives_the_categories_and_the_files_of_the_diff_without_one(repo: Path) -> None:
+    def read() -> dict:
+        return json.loads(result("tools/call", {"name": "file_categories", "arguments": {}})["content"][0]["text"])
+
+    assert read() == {"categories": [], "other": ["a.py", "gone.py", "img.bin", "new.py"]}
+    categorize(category("Glue", "a.py"), category("Moved", "new.py"))
+    assert read() == {
+        "categories": [category("Glue", "a.py"), category("Moved", "new.py")],
+        "other": ["gone.py", "img.bin"],
+    }
+    records.CATEGORIES.write(REF, [category("Glue", "a.py", "left.py"), category("Left", "left.py")])
+    current = read()
+    assert current == {"categories": [category("Glue", "a.py")], "other": ["gone.py", "img.bin", "new.py"]}
+    assert not categorize(*current["categories"])["isError"]
+
+
+@pytest.mark.parametrize(
+    ("categories", "why"),
+    [
+        ([category("Glue", "b.py")], "b.py is not a file of this pull request's diff."),
+        ([category("Glue", "old.py")], "old.py is not a file of this pull request's diff."),
+        (
+            [category("Glue", "a.py"), category("Moved", "a.py")],
+            "categories: a.py is in Glue and in Moved: a file takes one category.",
+        ),
+        (
+            [category("other", "a.py")],
+            "categories: leave the files of other out: differ lists the files without a category under Other.",
+        ),
+        (
+            [category("A name of thirty-one characters", "a.py")],
+            "categories: A name of thirty-one characters is over 30 characters: name a category in one to three words.",
+        ),
+        ([category("Glue")], "categories: Glue has no files: a category takes one file or more."),
+        ([category("Glue", "a.py"), category("glue", "new.py")], "categories: two categories are named glue."),
+        ([category(" ", "a.py")], "categories: name: ' ' is not a text"),
+        ([{"name": "Glue", "paths": ["a.py"]}], "categories: description is missing"),
+        ([{"name": "Glue", "description": "", "paths": "a.py"}], "categories: paths: 'a.py' is not a list of paths"),
+        (["Glue"], "categories: not a list of categories"),
+    ],
+)
+def test_categorize_files_refuses_categories_the_page_cannot_show_and_keeps_those_before(
+    repo: Path, categories: list, why: str
+) -> None:
+    categorize(category("Before", "a.py"))
+    refused = categorize(*categories)
+    assert refused["isError"] and refused["content"][0]["text"] == f"categorize_files: {why}"
+    assert claude.categories(REF) == [category("Before", "a.py")]
 
 
 def start(**arguments: object) -> dict:

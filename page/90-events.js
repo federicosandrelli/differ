@@ -15,20 +15,22 @@ function renderKeepingHeader(f) {
   const keep = () => { main.scrollTop += now.getBoundingClientRect().top - top; if (wasShown) reshow(f); };
   keep(); syncViewport(); keep(); syncViewport(); keep();
 }
-// Change the file filter, keeping the reader on the file at the top of the pane, or on the nearest shown file before
-// it when the filter hides it. Filter changes in a row keep returning to the file from before the first one; any
-// other click, key, wheel or touch ends the run.
+// Change the file filters with `change`, keeping the reader on the file at the top of the pane, or on the nearest
+// shown file before it when the filters hide it. Filter changes in a row keep returning to the file from before the
+// first one; any other click, key, wheel or touch ends the run.
 let filterReturn = null;
-function setFilter(filter) {
-  if (filter === state.filter) return;
+function refilter(change) {
   const back = filterReturn || state.view;
-  state.filter = filter;
+  change();
   render();
   if (state.view !== back) scrollToFile(shownAtOrBefore(back));
   filterReturn = back;
 }
+function setFilter(filter) { if (filter !== state.filter) refilter(() => { state.filter = filter; }); }
+// Turn a category's button on, or off when it is on.
+function toggleCategory(category) { refilter(() => { state.category = state.category === category ? null : category; }); }
 for (const type of ['pointerdown', 'keydown', 'wheel', 'touchmove']) {
-  document.addEventListener(type, (e) => { if (!(e.target.closest && e.target.closest('[data-filter]'))) filterReturn = null; }, true);
+  document.addEventListener(type, (e) => { if (!(e.target.closest && e.target.closest('[data-filter],[data-category]'))) filterReturn = null; }, true);
 }
 // GitHub gets each change in the background, one after the other, so that a quick undo arrives last. A failure leaves
 // GitHub as it was, and the mark in local storage still wins.
@@ -64,7 +66,7 @@ document.addEventListener('click', (e) => {
   const cell = API && e.target.closest('table.diff td.n.key');
   const at = cell && rowAt(cell.parentElement.id);
   if (at) { e.preventDefault(); openCompose(at.file.path, at.side, at.line, e.shiftKey); return; }
-  const t = e.target.closest('[data-go],[data-path],[data-toggle],[data-filter],[data-noiseonly],[data-generated],[data-folder],[data-review],[data-fold],[data-open-editor],[data-editor-menu],[data-editor],[data-editor-dismiss],[data-copy-url],[data-copy-path],' + COMMENT_ATTRS);
+  const t = e.target.closest('[data-go],[data-path],[data-toggle],[data-filter],[data-category],[data-noiseonly],[data-generated],[data-folder],[data-review],[data-fold],[data-open-editor],[data-editor-menu],[data-editor],[data-editor-dismiss],[data-copy-url],[data-copy-path],' + COMMENT_ATTRS);
   if (!t) return;
   if (t.matches(COMMENT_ATTRS)) { e.stopPropagation(); commentClick(t, e); return; }
   const d = t.dataset;
@@ -88,6 +90,7 @@ document.addEventListener('click', (e) => {
     return;
   }
   if (d.filter) { e.preventDefault(); setFilter(d.filter); return; }
+  if (d.category !== undefined) { toggleCategory(d.category); return; }
   if (d.generated !== undefined) { e.preventDefault(); state.showGenerated = d.generated === '1'; lsSet('dr:generated', state.showGenerated ? '1' : '0'); render(); return; }
   if (d.noiseonly !== undefined) { e.preventDefault(); state.showNoiseOnly = d.noiseonly === '1'; lsSet('dr:noise-only', state.showNoiseOnly ? '1' : '0'); render(); return; }
   if (d.folder !== undefined) { state.cursor = 'd:' + d.folder; document.querySelector('#side .list').focus({ preventScroll: true }); toggleFolder(d.folder); return; }

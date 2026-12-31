@@ -3,9 +3,13 @@
 // Whether the file type button `filter` lists f.
 function ofKind(f, filter) { return filter === 'all' || f.kind === filter; }
 function kindVisible(f) { return ofKind(f, state.filter); }
+// Whether the category button that is on lists f; every file while none is on.
+function categoryVisible(f) { return state.category == null || categoryOf(f) === state.category; }
+// Whether the kind buttons and the category buttons both list f.
+function kindAndCategoryVisible(f) { return kindVisible(f) && categoryVisible(f); }
 // The files the filters list.
 function fileListed(f) {
-  return kindVisible(f) && (state.showNoiseOnly || !f.noise_only) && (state.showGenerated || !f.generated);
+  return kindAndCategoryVisible(f) && (state.showNoiseOnly || !f.noise_only) && (state.showGenerated || !f.generated);
 }
 // The query the rows are searched for: none while the search looks at the file paths instead (Shift+Cmd+F).
 const rowQuery = () => state.fileSearch ? '' : state.q;
@@ -67,7 +71,7 @@ function treeOrder(node, out) {
 // The shown files in tree order; recomputed only when the state that selects them changes.
 const visibleCache = { key: null, files: [] };
 function visibleFiles() {
-  const key = [state.filter, state.fileSearch && state.q, state.showNoiseOnly, state.showGenerated].join('\u0000');
+  const key = [state.filter, JSON.stringify(state.category), CATEGORIES.version, state.fileSearch && state.q, state.showNoiseOnly, state.showGenerated].join('\u0000');
   if (visibleCache.key !== key) {
     visibleCache.key = key;
     visibleCache.files = treeOrder(buildTree(FILES.filter(fileShown)), []);

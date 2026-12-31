@@ -12,6 +12,7 @@ from __future__ import annotations
 import hmac
 import json
 import secrets
+from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 
@@ -19,13 +20,17 @@ import build
 import classify
 import claude
 import github
-from fields import Invalid, count_of, field, line_number, one_of, optional, string_of, text_of
+from fields import Invalid, count_of, field, line_number, one_of, optional, paths_of, string_of, text_of
 from github import PullRef
 
 PROTOCOL = "2025-06-18"
 SERVER = {"name": "differ", "version": "1"}
 # The most of a diff a tool answers; Claude Code cuts a result over about 25,000 tokens anyway.
 DIFF_MAX = 120_000
+# The most characters of a category's name, which its button shows.
+NAME_MAX = 30
+# The label of the page's button for the files without a category, which no category may take.
+OTHER = "Other"
 NOT_FOUND = -32601
 INVALID = -32602
 SECRET = secrets.token_hex(32)
@@ -122,6 +127,49 @@ TOOLS: list[dict] = [
             "required": ["path", "body"],
         },
     },
+    {
+        "name": "categorize_files",
+        "description": (
+            "Sort files of this pull request into categories of your own, in place of the categories before: the "
+            "whole set each time, and an empty list removes them. differ shows a button per category above the file "
+            "tree, in your order, which lists that category's files alone, next to its buttons for implementation, "
+            "tests and docs. Use it when the reader asks you to tell kinds of change apart, such as files migrated "
+            "line by line, glue, and files that add or change a concept. Read the diff of a file before you place "
+            "it, and place every file you can. `name` is one to three words, at most 30 characters, which the button "
+            "shows, and `description` one sentence on what the "
+            "category's files have in common, which the button's tooltip shows. `paths` are the files' paths in the "
+            "diff: the new path of a file the pull request renames. A file takes one category, and a category one "
+            "file or more. Answers the files of the diff left without a category, which differ lists under Other, "
+            "so name no category Other."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "categories": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "name": {"type": "string"},
+                            "description": {"type": "string"},
+                            "paths": {"type": "array", "items": {"type": "string"}, "minItems": 1},
+                        },
+                        "required": ["name", "description", "paths"],
+                    },
+                },
+            },
+            "required": ["categories"],
+        },
+    },
+    {
+        "name": "file_categories",
+        "description": (
+            "The categories this pull request's files are sorted into now, as JSON, as categorize_files takes them, "
+            "without the files that left the diff, and `other`, the files of the diff without a category. Read them before you change the categories "
+            "of a pull request you did not sort in this conversation, since categorize_files takes the whole set."
+        ),
+        "inputSchema": {"type": "object", "properties": {}},
+    },
 ]
 
 
@@ -200,6 +248,10 @@ def call(ref: PullRef, name: str, arguments: dict) -> tuple[str, bool]:
                 raise Invalid(f"{path} is not a file of this pull request's diff.")
             claude.describe(ref, path, body)
             return f"{'Described' if body.strip() else 'Removed the description of'} {path}.", False
+        if name == "categorize_files":
+            return categorize_files(ref, field(arguments, "categories", categories_of)), False
+        if name == "file_categories":
+            return json.dumps(file_categories(ref)), False
         return f"No tool named {name}.", True
     except Invalid as exc:
         return f"{name}: {exc}", True
@@ -243,6 +295,75 @@ def start_thread(ref: PullRef, arguments: dict) -> str:
     c = claude.start_thread(ref, path=path, line=line, start_line=start, side=side, commit=head, code=code, body=body)
     numbered = "".join(f"\n{n:>5}  {text}" for n, text in enumerate(code, first))
     return f"Started thread {c['id']} on {path}:{line_range(first, line)} ({side}) at {commit[:12]}:{numbered}"
+
+
+def categorize_files(ref: PullRef, categories: list[claude.Category]) -> str:
+    """Keep the categories as the pull request's. Raises Invalid for a path outside the diff. Answers the number of
+    files in each category, and the files of the diff in none."""
+    in_diff = paths(*commits(ref)) if categories else {}
+    for category in categories:
+        for path in category["paths"]:
+            if path not in in_diff:
+                raise Invalid(f"{path} is not a file of this pull request's diff.")
+    claude.categorize(ref, categories)
+    if not categories:
+        return "Removed the categories."
+    sizes = ", ".join(f"{c['name']} ({len(c['paths'])})" for c in categories)
+    left = uncategorized(in_diff, categories)
+    other = f" Without a category, under {OTHER}: {', '.join(left)}." if left else ""
+    return f"Sorted {len(in_diff) - len(left)} of the diff's {len(in_diff)} files: {sizes}.{other}"
+
+
+def file_categories(ref: PullRef) -> dict:
+    """The pull request's categories, without the paths that left its diff and the categories left without a file,
+    and `other`, the files of the diff in none."""
+    in_diff = paths(*commits(ref))
+    categories = [
+        claude.Category(name=c["name"], description=c["description"], paths=kept)
+        for c in claude.categories(ref)
+        if (kept := [path for path in c["paths"] if path in in_diff])
+    ]
+    return {"categories": categories, "other": uncategorized(in_diff, categories)}
+
+
+def uncategorized(in_diff: Iterable[str], categories: list[claude.Category]) -> list[str]:
+    """The paths among in_diff, in their order, that are in none of the categories."""
+    placed = {path for c in categories for path in c["paths"]}
+    return [path for path in in_diff if path not in placed]
+
+
+def categories_of(value: object) -> list[claude.Category]:
+    """The categories a field holds, each with a name on one line, a description and the paths of one file or more,
+    named once; else Invalid, as for a name over NAME_MAX characters, the name of the page's Other button, two
+    categories with one name in any case and a file in two categories."""
+    if not isinstance(value, list) or not all(isinstance(c, dict) for c in value):
+        raise Invalid("not a list of categories")
+    categories = [
+        claude.Category(
+            name=" ".join(field(c, "name", text_of).split()),
+            description=field(c, "description", string_of).strip(),
+            paths=list(dict.fromkeys(field(c, "paths", paths_of))),
+        )
+        for c in value
+    ]
+    placed: dict[str, str] = {}
+    taken: set[str] = set()
+    for category in categories:
+        name = category["name"]
+        if len(name) > NAME_MAX:
+            raise Invalid(f"{name} is over {NAME_MAX} characters: name a category in one to three words.")
+        if name.lower() == OTHER.lower():
+            raise Invalid(f"leave the files of {name} out: differ lists the files without a category under {OTHER}.")
+        if not category["paths"]:
+            raise Invalid(f"{name} has no files: a category takes one file or more.")
+        if name.lower() in taken:
+            raise Invalid(f"two categories are named {name}.")
+        taken.add(name.lower())
+        for path in category["paths"]:
+            if path in placed:
+                raise Invalid(f"{path} is in {placed[path]} and in {name}: a file takes one category.")
+            placed[path] = name
+    return categories
 
 
 def side_of(value: object) -> claude.Side:

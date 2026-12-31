@@ -84,6 +84,13 @@ def lines_of(value: object) -> list[str]:
     return value
 
 
+def paths_of(value: object) -> list[str]:
+    """The file paths a field holds; else Invalid."""
+    if not isinstance(value, list) or not all(isinstance(path, str) for path in value):
+        raise Invalid(f"{value!r} is not a list of paths")
+    return value
+
+
 def string_of(value: object) -> str:
     """The text a field holds, which may be empty; else Invalid."""
     if not isinstance(value, str):

@@ -53,9 +53,10 @@ function hiddenNotice(n, what, toggle, showing) {
   return `<div class="notice">${showing ? `Showing ${files}` : `${files} hidden`} · <a href="#" ${toggle}="${showing ? '0' : '1'}">${showing ? 'hide' : 'show'}</a></div>`;
 }
 function renderList() {
-  if (!FILES.some(kindVisible)) return `<div class="notice">No ${state.filter} files · <a href="#" data-filter="all">show all</a></div>`;
-  const noiseOnlyCount = FILES.filter(f => kindVisible(f) && f.noise_only).length;
-  const generatedCount = FILES.filter(f => kindVisible(f) && f.generated).length;
+  const inCategory = state.category == null ? '' : ` in ${esc(state.category || OTHER)}`;
+  if (!FILES.some(kindAndCategoryVisible)) return `<div class="notice">No ${state.filter} files${inCategory} · <a href="#" data-filter="all">show all</a></div>`;
+  const noiseOnlyCount = FILES.filter(f => kindAndCategoryVisible(f) && f.noise_only).length;
+  const generatedCount = FILES.filter(f => kindAndCategoryVisible(f) && f.generated).length;
   return hiddenNotice(noiseOnlyCount, 'file with only noise', 'data-noiseonly', state.showNoiseOnly) +
     hiddenNotice(generatedCount, 'generated file', 'data-generated', state.showGenerated) + renderTree();
 }
@@ -90,8 +91,8 @@ function headButtons() {
   return buttons ? `<span class="acts">${buttons}</span>` : '';
 }
 // A section of the sidebar: a band under the head with a hairline below it, such as the rebuild notice, the kind
-// filters or the search box. A section with nothing to show stays in the sidebar, empty and without its hairline, so
-// it opens and closes over a moment when what it shows comes or goes (animateSections).
+// filters, the category buttons or the search box. A section with nothing to show stays in the sidebar, empty and
+// without its hairline, so it opens and closes over a moment when what it shows comes or goes (animateSections).
 const sectionHtml = (key, inner) => `<div class="sect" data-sect="${key}">${inner}</div>`;
 // Each section's height and content, by its key.
 function sectionsOf(side) {
@@ -125,19 +126,29 @@ function renderSide() {
   const box = document.querySelector('#side .search');
   const typed = box && box.value.trim() === state.q ? box.value : state.q;
   const reviewed = FILES.filter(isReviewed).length;
-  const filterButton = (filter, label) => {
-    const files = FILES.filter(f => ofKind(f, filter));
+  // The count of the files and of their added and removed lines.
+  const counts = (files) => {
     const sum = (key) => fmt(files.reduce((n, f) => n + f.stats[key], 0));
     const split = files.length ? `<span class="split"><span class="a">+${sum('additions')}</span><span class="d">−${sum('deletions')}</span></span>` : '';
-    const extra = filter === 'all' ? '' : `<span class="count" title="${plural(files.length, 'file')}">${fmt(files.length)}</span>${split}`;
+    return `<span class="count" title="${plural(files.length, 'file')}">${fmt(files.length)}</span>${split}`;
+  };
+  const filterButton = (filter, label) => {
+    const extra = filter === 'all' ? '' : counts(FILES.filter(f => ofKind(f, filter)));
     return `<button data-filter="${filter}" class="${state.filter === filter ? 'on' : ''}">${label}${extra}</button>`;
   };
+  // A category's button counts its files of the kind the kind buttons show. A click turns it on, and a second one off.
+  const categoryButton = (name, label, description) => {
+    const files = FILES.filter(f => kindVisible(f) && categoryOf(f) === name);
+    return `<button data-category="${esc(name)}" class="${state.category === name ? 'on' : ''}" aria-pressed="${state.category === name}"${description ? ` title="${esc(description)}"` : ''}><span class="nm">${esc(label)}</span>${counts(files)}</button>`;
+  };
+  const categoryButtons = CATEGORIES.list.map(c => categoryButton(c.name, c.name, c.description)).join('') + (hasOther() ? categoryButton('', OTHER, '') : '');
   const title = `#${PR.number} ${esc(PR.title)}`;
   const h = `<div class="head"><h1 data-go="overview" title="${title}">${title}</h1>
     <div class="meta">${statusChip()}<span class="links"><span class="file-counts">${plural(FILES.length, 'file')} · ${reviewed} reviewed</span><span class="gh"><a href="${PR.url}" target="_blank">GitHub</a><button class="ghost copy" data-copy-url aria-label="Copy link">${COPY}</button></span></span>${API ? headButtons() : ''}</div></div>
     <div class="panels">${sectionHtml('rebuild', rebuildNotice())}
     ${commentNotices()}${mergeNotice()}${EDITOR.error ? `<div class="notice err">Open in editor: ${esc(EDITOR.error)} · <a href="#" data-editor-dismiss>dismiss</a></div>` : ''}${state.reviewersPanel && asksReviewers() ? reviewersPanelHtml() : ''}${state.reviewPanel ? reviewPanelHtml() : ''}${state.mergePanel && isOwn() ? mergePanelHtml() : ''}</div>
     <div class="scroll">${sectionHtml('filters', `<div class="controls">${filterButton('all', 'All')}${filterButton('implementation', 'Implementation')}${filterButton('test', 'Tests')}${filterButton('docs', 'Docs')}</div>`)}
+    ${sectionHtml('categories', categoryButtons ? `<div class="controls">${categoryButtons}</div>` : '')}
     ${sectionHtml('search', `<div class="searchbar">
       <input type="search" class="search" placeholder="⌘F to search or ⇧⌘F to search files" value="${esc(typed)}" spellcheck="false" title="Enter: next ${state.fileSearch ? 'file' : 'hit'} · Shift+Enter: previous">
       ${state.fileSearch ? '<span class="count mode">Files</span>' : ''}<span class="meta" id="searchmeta"></span></div>`)}
