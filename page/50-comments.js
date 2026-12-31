@@ -189,10 +189,13 @@ function replyHtml(t, placeholder, buttons) {
   return `<div class="form reply"><textarea class="line" rows="1" data-reply-text="${esc(t.id)}" placeholder="${placeholder}">${esc(state.replyOpen.get(t.id) || '')}</textarea>
     <div class="actions">${buttons}</div></div>`;
 }
-// Give a box that starts as one line the height of its text, up to the height CSS allows.
+// Give a box that starts as one line the height of its text, up to the height CSS allows. The box hides its overflow
+// while it is measured: a scroll bar would narrow the text and could wrap it onto one line more.
 function fitLine(box) {
   box.style.height = '';
+  box.style.overflow = 'hidden';
   box.style.height = `${box.scrollHeight + box.offsetHeight - box.clientHeight}px`;
+  box.style.overflow = '';
 }
 function composeHtml(f, c) {
   const where = linesText(c.startLine, c.line, c.side), held = uploading(c.text);
