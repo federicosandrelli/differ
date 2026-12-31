@@ -327,6 +327,38 @@ def test_a_renamed_dataclass_field_shows_the_lines_up_to_its_class(page: Page, s
     expect(section.locator("tr.fold")).to_have_text("⋯ 8 unchanged lines")
 
 
+def test_a_new_parameter_shows_the_lines_up_to_its_def(page: Page, server_url: str, add_pr: AddPr) -> None:
+    constants = "".join(f"LIMIT_{n} = {n}\n" for n in range(1, 9))
+    parameters = "".join(f"    p_{n}: int,\n" for n in range(1, 9))
+    source = f"{constants}\n\ndef create(\n{parameters}%s) -> int:\n    return p_1\n"
+    pr = add_pr({"src/create.py": source % ""}, {"src/create.py": source % "    parent: int = 0,\n"})
+    open_pr(page, server_url, pr)
+    section = page.locator("section[data-file='src/create.py']")
+    section.scroll_into_view_if_needed()
+    expect(section.locator("tr.add")).to_have_text(re.compile("parent: int = 0,"))
+    for line in ("def create(", "p_1: int,", "p_8: int,"):
+        expect(section.locator("tr.ctx", has_text=line)).to_be_visible()
+    expect(section.locator("tr.ctx", has_text="LIMIT_8")).to_have_count(0)
+    expect(section.locator(".inline-fold")).to_have_count(0)
+    expect(section.locator("tr.fold")).to_have_text("⋯ 10 unchanged lines")
+
+
+def test_a_changed_decorator_shows_its_class_when_a_parameter_of_its_method_changes_too(
+    page: Page, server_url: str, add_pr: AddPr
+) -> None:
+    fields = "".join(f"    field_{n}: int\n" for n in range(1, 15))
+    parameters = "".join(f"        p_{n}: int,\n" for n in range(1, 13))
+    source = f"class Service:\n{fields}\n    @log\n%s    def create(\n        self,\n{parameters}%s    ) -> int:\n        return p_1\n"
+    old, new = source % ("", ""), source % ("    @cached\n", "        parent: int = 0,\n")
+    open_pr(page, server_url, add_pr({"src/service.py": old}, {"src/service.py": new}))
+    section = page.locator("section[data-file='src/service.py']")
+    section.scroll_into_view_if_needed()
+    expect(section.locator("tr.add")).to_have_count(2)
+    for line in ("class Service:", "@log", "def create("):
+        expect(section.locator("tr.ctx", has_text=line)).to_be_visible()
+    expect(section.locator(".inline-fold")).to_have_attribute("title", "Show 14 unchanged lines")
+
+
 CONFIG_FIELDS = "".join(f"    field_{n}: int\n" for n in range(1, 13))
 CONFIG_ARGS = "".join(f"    arg_{n}={n},\n" for n in range(1, 13))
 CONFIG_STEPS = "".join(f"    step_{n}()\n" for n in range(1, 13))

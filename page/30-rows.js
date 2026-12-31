@@ -165,9 +165,9 @@ function contextPart(f, rs, headLength, tailLength, register, { minFold = 2 } = 
 }
 
 // A context block shows RADIUS lines next to each visible neighbour and folds the middle. When the block holds the
-// start of the class, function or call around the next change, the last such start in the block, it splits in
-// two: the first part shows the lines of that start up to its body, and the second folds the body lines into an
-// inline fold. The chip of the inline fold counts as CHIP_LINES of the RADIUS lines on each side, so the lines
+// start of the class, function or call around a change below it, it splits in two at the start of the symbol
+// around the change right after the block, or else at the last such start in the block: the first part shows the
+// lines of that start up to its body, and the second folds the body lines into an inline fold. The chip of the inline fold counts as CHIP_LINES of the RADIUS lines on each side, so the lines
 // next to a change are RADIUS - CHIP_LINES lines and the chip.
 // A context block in an open range folds all its rows, so that the range joins into one fold, and a context block
 // next to a range shows no lines on that side, so that its fold starts at the edge.
@@ -179,7 +179,9 @@ function contextBlock(f, blocks, bi, register, bodies) {
   const rightVisible = bi < blocks.length - 1 && visible(blocks[bi + 1]);
   if (rs.length <= RADIUS * 2 + 2 && (leftVisible || rightVisible)) return [contextPart(f, rs, rs.length, 0, register)];
   const head = leftVisible ? RADIUS : 0, tail = rightVisible ? RADIUS : 0;
-  const k = rs.findLastIndex(r => bodies.has(r.newNo));
+  const next = blocks[bi + 1]?.run;
+  const own = next && !isNoise(next) && next.enclosing ? rs.findIndex(r => r.newNo === next.enclosing.start) : -1;
+  const k = own >= 0 ? own : rs.findLastIndex(r => bodies.has(r.newNo));
   if (k < 0) return [contextPart(f, rs, head, tail, register)];
   const body = bodies.get(rs[k].newNo);
   let end = rs.findIndex((r, i) => i > k && r.newNo >= body);
