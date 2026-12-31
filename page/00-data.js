@@ -17,8 +17,10 @@ FILES.forEach((f, i) => {
   f.dir = f.path.slice(0, f.path.length - f.base.length);
 });
 
+// `category` is the category button that is on: the name of a category Claude sorted files into, '' for the files
+// without one, or null while none is on.
 const state = {
-  view: 'overview', filter: 'implementation', closed: new Set(), q: '', fileSearch: false, hit: null,
+  view: 'overview', filter: 'implementation', category: null, closed: new Set(), q: '', fileSearch: false, hit: null,
   showNoiseOnly: false, showGenerated: false, cursor: null, openOverride: new Map(),
   expanded: new Set(), unfolded: new Set(),
   compose: null, drafts: new Map(), replyOpen: new Map(), openThreads: new Set(), showOutdated: new Set(),

@@ -575,9 +575,18 @@ def test_a_description_replaces_the_one_before_and_a_blank_one_drops_it() -> Non
     assert add()["descriptions"] == {"b.py": "Two."}
 
 
-def test_expire_deletes_the_file_descriptions_with_the_comments() -> None:
+def test_the_answer_carries_the_categories_and_leaves_out_one_of_another_shape() -> None:
+    glue: claude.Category = {"name": "Glue", "description": "Wiring.", "paths": ["a.py"]}
+    claude.categorize(REF, [glue])
+    assert claude.fetch(REF, "abc")["categories"] == [glue]
+    records.CATEGORIES.write(REF, [glue, {"name": "Broken"}, "Broken"])
+    assert claude.fetch(REF, "abc")["categories"] == [glue]
+
+
+def test_expire_deletes_the_file_descriptions_and_the_categories_with_the_comments() -> None:
     add()
     claude.describe(REF, "a.py", "One.")
+    claude.categorize(REF, [{"name": "Glue", "description": "", "paths": ["a.py"]}])
     claude.expire(REF)
-    assert claude.fetch(REF, "abc") == {"listening": False, "comments": [], "descriptions": {}}
+    assert claude.fetch(REF, "abc") == {"listening": False, "comments": [], "descriptions": {}, "categories": []}
     assert records.kept() == []

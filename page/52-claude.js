@@ -3,10 +3,11 @@
 // terminal (page/53-terminal.js), and where the session stands, for the shell's tab.
 
 // CL holds the server's answer to /claude, with `descriptions`, the descriptions Claude gave the files by path,
+// `categories`, the categories Claude sorted the files into, each with its `name`, `description` and `paths`,
 // `session`, where the embedded session stands, and `error`, why the reader's last action on it failed, until the
 // next one. `started` and `applied` count the loads and the reader's
 // actions as LOADS does for the comments, so a load that answers after a later load or action changes nothing.
-const CL = { loaded: false, listening: false, comments: [], descriptions: {}, session: null, error: '', timer: 0, started: 0, applied: 0, unheardSince: 0 };
+const CL = { loaded: false, listening: false, comments: [], descriptions: {}, categories: [], session: null, error: '', timer: 0, started: 0, applied: 0, unheardSince: 0 };
 const CLAUDE_POLL_MS = 5000;
 // The poll while the session starts, Claude works or Claude asks a question, so the dot and the terminal's header follow
 // them, and for CLAUDE_UNHEARD_MS while the session runs without listening, as it does until Claude arms its Monitor in
@@ -44,14 +45,16 @@ function pollClaude() {
   const ms = busy ? CLAUDE_BUSY_POLL_MS : CLAUDE_POLL_MS;
   CL.timer = setTimeout(() => { if (document.visibilityState === 'visible') loadClaude(); else pollClaude(); }, ms);
 }
-// Show the server's answer: the threads when the comments changed, the files when their descriptions changed, the
-// session started or stopped taking quick prompts, or the comment that shows Claude working changed (workingOn), else
-// the footer when the session came or went, else the terminal's header when the session moved. A reply being written
-// in a thread that is gone goes with it. GitHub's comments load again once Claude replied on GitHub, the merge state
-// once Claude's work ends, and a held prompt goes into the session once it takes it.
+// Show the server's answer: the threads when the comments changed, the files when their descriptions or their
+// categories changed, the session started or stopped taking quick prompts, or the comment that shows Claude working
+// changed (workingOn), else the footer when the session came or went, else the terminal's header when the session
+// moved. A reply being written in a thread that is gone goes with it. GitHub's comments load again once Claude
+// replied on GitHub, the merge state once Claude's work ends, and a held prompt goes into the session once it takes
+// it.
 function applyClaude(d) {
   const threads = JSON.stringify(d.comments) !== JSON.stringify(CL.comments), footer = d.listening !== CL.listening;
   const descriptions = JSON.stringify(d.descriptions) !== JSON.stringify(CL.descriptions);
+  const categories = JSON.stringify(d.categories) !== JSON.stringify(CL.categories);
   const session = JSON.stringify(d.session) !== JSON.stringify(CL.session);
   const worked = CL.session?.working && !d.session?.working, ready = quickReady(), marks = workingOn();
   const posted = (comments) => comments.flatMap(c => c.messages.filter(m => m.github)).length;
@@ -61,7 +64,8 @@ function applyClaude(d) {
   Object.assign(CL, d, { loaded: true });
   tellShellClaude();
   if (threads) threadsChanged();
-  if (threads || descriptions || ready !== quickReady() || marks !== workingOn()) render(); else if (footer || session) renderSide();
+  if (categories) categoriesChanged();
+  if (threads || descriptions || categories || ready !== quickReady() || marks !== workingOn()) render(); else if (footer || session) renderSide();
   if (replied) loadGithubReplies();
   if (worked) watchMerge();
   pasteHeldPrompt();
@@ -100,7 +104,7 @@ document.addEventListener('visibilitychange', () => { if (document.visibilitySta
 // The setting changed in the settings of the shell, which share this page's storage.
 window.addEventListener('storage', (e) => {
   if (e.key !== CLAUDE_KEY) return;
-  loadClaude(); threadsChanged(); render(); tellShellClaude();
+  loadClaude(); threadsChanged(); categoriesChanged(); render(); tellShellClaude();
 });
 
 // The lines of code a comment box sits on, as the file shows them.
@@ -139,6 +143,26 @@ async function sendClaude(action, body, undo) {
     undo();
   } finally { state.busy = false; }
   render();
+}
+
+// The categories Claude sorted the files into that hold a file of the diff, in Claude's order, and the name of each
+// such file's category by its path; both empty while comments can't go to Claude. `version` counts their changes.
+const CATEGORIES = { list: [], byPath: new Map(), version: 0 };
+// The label of the button for the files without a category.
+const OTHER = 'Other';
+// The name of the file's category; '' for a file without one.
+const categoryOf = (f) => CATEGORIES.byPath.get(f.path) || '';
+// Whether the Other button shows: Claude sorted some files of the diff into categories and left others out.
+const hasOther = () => CATEGORIES.list.length > 0 && FILES.some(f => !categoryOf(f));
+// Read the categories from the server's answer again. The category button that is on goes off when its category is
+// gone.
+function categoriesChanged() {
+  const sorted = claudeOn() ? CL.categories : [], inDiff = (p) => Object.hasOwn(BY_PATH, p);
+  CATEGORIES.byPath = new Map(sorted.flatMap(c => c.paths.filter(inDiff).map(p => [p, c.name])));
+  CATEGORIES.list = sorted.filter(c => c.paths.some(inDiff));
+  CATEGORIES.version++;
+  const on = state.category;
+  if (on != null && !(on ? CATEGORIES.list.some(c => c.name === on) : hasOther())) state.category = null;
 }
 
 // ---------- HTML

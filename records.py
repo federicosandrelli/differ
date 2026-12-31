@@ -69,15 +69,17 @@ class Record:
 COMMENTS = Record("claude")
 # The file descriptions Claude gave, by path (claude.py).
 DESCRIPTIONS = Record("descriptions")
+# The categories Claude sorted the files into, in Claude's order (claude.py).
+CATEGORIES = Record("categories")
 # The Session's id, the pid of its last process and whether the id has a conversation to resume (session.py).
 SESSIONS = Record("sessions")
 # When the reader last opened the pull request's page, as `at`, in seconds since the epoch (session.py).
 OPENED = Record("opened")
-KINDS = (COMMENTS, DESCRIPTIONS, SESSIONS, OPENED)
+KINDS = (COMMENTS, DESCRIPTIONS, CATEGORIES, SESSIONS, OPENED)
 
 
 def kept() -> list[PullRef]:
     """The pull requests with a record of any kind, each once: those with comments first, then those with file
-    descriptions, then those with a session, then those the reader opened, each kind in the order of its files'
-    paths."""
+    descriptions, then those with categories, then those with a session, then those the reader opened, each kind in
+    the order of its files' paths."""
     return list(dict.fromkeys(ref for kind in KINDS for ref in kind.refs()))

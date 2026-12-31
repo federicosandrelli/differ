@@ -472,6 +472,7 @@ function popHit() {
 function unhide(f) {
   if (visibleFiles().includes(f)) return false;
   if (!kindVisible(f)) state.filter = 'all';
+  if (!categoryVisible(f)) state.category = null;
   if (f.noise_only) state.showNoiseOnly = true;
   if (f.generated) state.showGenerated = true;
   if (state.fileSearch && state.q && !found(f)) { state.q = ''; state.hit = null; }

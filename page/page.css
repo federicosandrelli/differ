@@ -33,6 +33,10 @@ table.diff tr.pop mark { animation: fade .25s ease-in-out; }
 #side .head .gh:hover .copy, #side .head .copy:focus-visible, #side .head .copy.copied { opacity: 1; }
 #side .head .meta.no-copy .copy, #side .head .meta.no-counts .file-counts { display: none; }
 #side .controls { padding: 8px 16px; display: flex; gap: 8px; align-items: center; font-size: 12px; color: var(--text-secondary); flex-wrap: wrap; }
+/* A category's button is never wider than the sidebar: its name shortens to make room for its counts. */
+#side .controls button { max-width: 100%; }
+#side .controls button .nm { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+#side .controls button .count, #side .controls button .split { flex: none; }
 #side .searchbar { padding: 8px 12px; display: grid; grid-template-columns: 1fr; gap: 4px; }
 /* The search field sits on the panel, so it takes the canvas. */
 #side .searchbar input { width: 100%; background: var(--bg-canvas); }

@@ -3369,6 +3369,62 @@ def describer(page: Page, cache_dir: Path, path: str) -> Callable[[dict[str, str
     return describe
 
 
+def test_a_category_button_lists_its_files_of_the_shown_kind_until_a_second_click(
+    page: Page, server_url: str, add_pr: AddPr, cache_dir: Path
+) -> None:
+    files = {"src/moved.py": "a = 1\n", "src/glue.py": "b = 2\n", "src/new.py": "c = 3\n", "tests/test_moved.py": "d\n"}
+    path = add_pr({}, files)
+    categories = cache_dir / "categories" / "acme" / "widgets" / f"{path.rsplit('/', 1)[1]}.json"
+    categories.parent.mkdir(parents=True, exist_ok=True)
+
+    def categorize(*sorted_into: tuple[str, list[str]]) -> None:
+        categories.write_text(json.dumps([{"name": n, "description": "", "paths": ps} for n, ps in sorted_into]))
+        page.evaluate("loadClaude()")
+
+    open_pr(page, server_url, path)
+    buttons, leaves = page.locator("#side [data-category]"), page.locator("#side .leaf")
+    listed = "ls => ls.map(l => l.dataset.path)"
+    expect(leaves).to_have_count(3)
+    expect(buttons).to_have_count(0)
+    migrated = ("Migrated", ["src/moved.py", "tests/test_moved.py"])
+    categorize(migrated, ("Glue", ["src/glue.py"]), ("Left the diff", ["gone.py"]))
+    expect(buttons).to_have_count(3)
+    assert buttons.evaluate_all("bs => bs.map(b => [b.dataset.category, b.querySelector('.count').textContent])") == [
+        ["Migrated", "1"],
+        ["Glue", "1"],
+        ["", "1"],
+    ]
+    page.click("#side [data-category=Migrated]")
+    expect(leaves).to_have_count(1)
+    expect(leaves).to_have_attribute("data-path", "src/moved.py")
+    expect(page.locator("section[data-file]")).to_have_count(1)
+    page.click("#side [data-filter=test]")
+    expect(leaves).to_have_attribute("data-path", "tests/test_moved.py")
+    page.click("#side [data-category=Glue]")
+    expect(page.locator("#side .list .notice")).to_have_text("No test files in Glue · show all")
+    page.click("#side .list .notice a[data-filter]")
+    expect(leaves).to_have_attribute("data-path", "src/glue.py")
+    page.click("#side [data-category=Glue]")
+    expect(leaves).to_have_count(4)
+    page.click("#side [data-category='']")
+    expect(leaves).to_have_attribute("data-path", "src/new.py")
+    categorize(migrated, ("Glue", ["src/glue.py", "src/new.py"]))
+    expect(buttons).to_have_count(2)
+    expect(leaves).to_have_count(4)
+    assert sorted(leaves.evaluate_all(listed)) == sorted(files)
+    # Going to a file the category hides turns the category off.
+    page.click("#side [data-category=Migrated]")
+    expect(leaves).to_have_count(2)
+    page.evaluate("go('src/glue.py')")
+    expect(leaves).to_have_count(4)
+    # A category that is gone turns its button off.
+    page.click("#side [data-category=Migrated]")
+    expect(leaves).to_have_count(2)
+    categorize(("Glue", ["src/glue.py"]))
+    expect(buttons).to_have_count(2)
+    expect(leaves).to_have_count(4)
+
+
 def test_the_view_stays_still_while_descriptions_arrive_change_and_leave(
     page: Page, server_url: str, add_pr: AddPr, cache_dir: Path
 ) -> None:

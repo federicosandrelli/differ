@@ -1,14 +1,14 @@
 """The comments the reader sends to the Claude Code session that works on a pull request, instead of to GitHub, and
 the session that listens for them.
 
-A pull request's comments live in its `records.COMMENTS` record, oldest first, and the descriptions Claude gives its
-files in its `records.DESCRIPTIONS` record, until `session.sweep` expires the pull request. Each comment is a thread on
-its lines: the reader's messages and Claude's replies, oldest first. Claude can start a thread too (`start_thread`). A
-comment can also sit in a GitHub review thread (`on_thread`) instead of on lines of its own: its messages stay in
-differ, and only a reply of Claude's can go to GitHub, with `reply_on_github`. A session
-listens over a WebSocket, one session per pull request. While one listens, a new comment, or the reader's reply in a
-thread, goes to it at once as a text frame, and when one connects, every thread without Claude's reply to the
-reader's last message goes to it."""
+A pull request's comments live in its `records.COMMENTS` record, oldest first, the descriptions Claude gives its
+files in its `records.DESCRIPTIONS` record, and the categories Claude sorts its files into in its `records.CATEGORIES`
+record, until `session.sweep` expires the pull request. Each comment is a thread on its lines: the reader's messages
+and Claude's replies, oldest first. Claude can start a thread too (`start_thread`). A comment can also sit in a GitHub
+review thread (`on_thread`) instead of on lines of its own: its messages stay in differ, and only a reply of Claude's
+can go to GitHub, with `reply_on_github`. A session listens over a WebSocket, one session per pull request. While one
+listens, a new comment, or the reader's reply in a thread, goes to it at once as a text frame, and when one connects,
+every thread without Claude's reply to the reader's last message goes to it."""
 
 from __future__ import annotations
 
@@ -23,7 +23,7 @@ import uuid
 from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Literal
+from typing import Literal, TypedDict
 
 import build
 import classify
@@ -51,6 +51,14 @@ SKILLS = Path(os.environ.get("DIFFER_SKILLS") or Path.home() / ".claude" / "skil
 
 lock = threading.Lock()
 listeners: dict[PullRef, Send] = {}
+
+
+class Category(TypedDict):
+    """A group Claude sorts files of a pull request into: its name, what its files have in common, and their paths."""
+
+    name: str
+    description: str
+    paths: list[str]
 
 
 class Busy(Exception):
@@ -108,6 +116,27 @@ def describe(ref: PullRef, path: str, body: str) -> None:
         records.DESCRIPTIONS.write(ref, described)
 
 
+def categories(ref: PullRef) -> list[Category]:
+    """The categories Claude sorted the pull request's files into, in Claude's order; empty when it has none, or when
+    the file is broken."""
+    return [c for c in records.CATEGORIES.read(ref, list) if is_category(c)]
+
+
+def is_category(c: object) -> bool:
+    return (
+        isinstance(c, dict)
+        and isinstance(c.get("name"), str)
+        and isinstance(c.get("description"), str)
+        and isinstance(paths := c.get("paths"), list)
+        and all(isinstance(path, str) for path in paths)
+    )
+
+
+def categorize(ref: PullRef, sorted_into: list[Category]) -> None:
+    """Keep the categories Claude sorted the pull request's files into, in place of those before."""
+    records.CATEGORIES.write(ref, sorted_into)
+
+
 def now() -> str:
     return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
@@ -123,11 +152,13 @@ def on_github_thread(c: dict) -> bool:
 
 def answer(ref: PullRef, listening: bool, comments: list[dict], head: str) -> dict:
     """Whether a session listens on the pull request, its comments, each on lines of its own with the lines it sits
-    on in the head commit (`placed`), and the descriptions Claude gave its files."""
+    on in the head commit (`placed`), the descriptions Claude gave its files, and the categories Claude sorted its
+    files into."""
     return {
         "listening": listening,
         "comments": [c if on_github_thread(c) else {**c, "placed": place(ref, c, head)} for c in comments],
         "descriptions": descriptions(ref),
+        "categories": categories(ref),
     }
 
 
@@ -392,10 +423,11 @@ def delete(ref: PullRef, comment_id: str, head: str) -> dict:
 
 
 def expire(ref: PullRef) -> None:
-    """Delete all of the pull request's comments and file descriptions."""
+    """Delete all of the pull request's comments, file descriptions and categories."""
     with lock:
         records.COMMENTS.delete(ref)
         records.DESCRIPTIONS.delete(ref)
+        records.CATEGORIES.delete(ref)
 
 
 def skill_marker(text: str) -> str:

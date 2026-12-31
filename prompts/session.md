@@ -84,6 +84,13 @@ and you answered that thread or still work on it. Handle every other frame, repl
   shows as Markdown under the file's header, in place of the one before; an empty body removes it. Describe files when the
   reader asks you to, and follow the `differ-file-descriptions` skill to pick the files that need a description,
   write each one, and comment on the pull request's salient lines.
+- `categorize_files` sorts files of the diff into categories of your own, each with a `name`, a `description` and
+  its files' `paths`, in place of the categories before. differ shows a button per category above the file tree,
+  which lists that category's files alone. Use it when the reader asks you to tell kinds of change apart, such as
+  files migrated line by line, glue, and files that add or change a concept. Read each file's diff before you place
+  it, and place every file you can: differ lists the files you leave out under Other.
+- `file_categories` gives the categories as they are now, with the files of the diff without one. Read them before
+  you change categories you did not set in this conversation, since `categorize_files` takes the whole set.
 
 ## What the reader wants
 
