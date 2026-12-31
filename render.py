@@ -95,6 +95,7 @@ def palette(
         search_hit_bg=search_hit_bg,
         search_hit_fg=search_hit_fg,
         backdrop="rgb(0 0 0 / 45%)",
+        scroll_thumb=mix(text_muted, 45),
         linear_fg=linear,
         **{f"syntax_{k}": v for k, v in syntax.items()},
     )

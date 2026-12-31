@@ -17,6 +17,13 @@ html, body { margin: 0; }
 body { background: var(--bg-canvas); color: var(--text); font: 14px/1.45 var(--sans); }
 a { color: var(--accent); text-decoration: none; } a:hover { text-decoration: underline; }
 .spacer { flex: 1; }
+/* A scroll bar is a rounded thumb on a clear track, the same size at rest and under the pointer. Any
+   ::-webkit-scrollbar rule turns off the macOS bar, which widens on hover over a light track. The clear border insets
+   the thumb from the edges of the bar. The WebKit in macOS 15 lacks scrollbar-color. */
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-track, ::-webkit-scrollbar-corner { background: transparent; }
+::-webkit-scrollbar-thumb { background: var(--scroll-thumb) content-box; border: 2px solid transparent; border-radius: var(--radius-pill); }
+::-webkit-scrollbar-thumb:hover, ::-webkit-scrollbar-thumb:active { background-color: var(--text-muted); }
 /* A hint is a line of quiet text under or beside a control; a kind is a small label in capitals, such as a column
    heading or a file's kind; .err marks text that reports an error. .err is important, so it keeps its colour on any
    element, however specific the rule that gives the element its own text colour. */
