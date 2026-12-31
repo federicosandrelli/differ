@@ -306,7 +306,7 @@ def test_enclosing_is_the_innermost_symbol_that_starts_above_the_line() -> None:
     assert [s and s["name"] for s in found] == [None, "f", *["Poller"] * 5, None]
 
 
-def test_enclosing_takes_the_class_for_a_line_of_a_decorated_function_above_its_body() -> None:
+def test_enclosing_takes_the_class_for_a_decorator_and_for_the_def_line_of_a_method() -> None:
     source = """class C:
     @property
     @cached
@@ -315,6 +315,29 @@ def test_enclosing_takes_the_class_for_a_line_of_a_decorated_function_above_its_
 """
     _, symbols = languages.python_structure(source)
     assert [(s := classify.enclosing(symbols, line)) and s["name"] for line in (3, 4, 5)] == ["C", "C", "a"]
+
+
+def test_enclosing_takes_the_function_for_a_line_of_its_parameters() -> None:
+    source = """class C:
+    @cached
+    def a(
+        self,
+        b: int = 0,
+    ) -> int:
+        return b
+"""
+    _, symbols = languages.python_structure(source)
+    assert [(s := classify.enclosing(symbols, line)) and s["name"] for line in (3, 4, 5, 6, 7)] == ["C", *["a"] * 4]
+
+
+def test_enclosing_takes_the_class_for_a_line_of_its_bases() -> None:
+    source = """class C(
+    Base,
+):
+    pass
+"""
+    _, symbols = languages.python_structure(source)
+    assert [(s := classify.enclosing(symbols, line)) and s["name"] for line in (1, 2)] == [None, "C"]
 
 
 def test_enclosing_takes_a_decorator_call_over_the_function_it_decorates() -> None:
@@ -338,7 +361,7 @@ def f(
     return a
 """
     _, symbols = languages.python_structure(source)
-    assert [(s["start"], s["body"]) for s in symbols] == [(1, 5)]
+    assert [(s["start"], s["head"], s["body"]) for s in symbols] == [(1, 2, 5)]
 
 
 def test_python_structure_starts_a_class_body_at_the_decorator_of_its_first_method() -> None:

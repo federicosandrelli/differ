@@ -450,9 +450,11 @@ def text_lines(text: str) -> list[str]:
 
 
 def enclosing(symbols: list[Symbol], line: int) -> Symbol | None:
-    """Return the innermost symbol with the line in its body, from its `body` line to its `end` line, or None when
-    the line is in no symbol's body. The innermost symbol starts last, and of those it ends first."""
-    around = [s for s in symbols if s["start"] < line and s["body"] <= line <= s["end"]]
+    """Return the innermost symbol with the line below its `head` line and no lower than its `end` line, or None
+    when no symbol has the line there. A line from the first decorator of a class or a function to its `head` line
+    counts for the symbol around that class or function. The innermost symbol starts last, and of those it ends
+    first."""
+    around = [s for s in symbols if s["head"] < line <= s["end"]]
     return max(around, key=lambda s: (s["start"], -s["end"]), default=None)
 
 
